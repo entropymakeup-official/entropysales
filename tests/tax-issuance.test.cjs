@@ -19,3 +19,9 @@ test('줄이 없는 계산서는 unmatched', ()=>{
 test('입력이 비어도 동작', ()=>{
  const r=TaxIssuance.attach(rows,null,null);assert.equal(r.rows.length,3);assert.deepEqual(r.unmatched,[]);
 });
+test('거래처 없는 계산서는 연결 안 된 목록에 월 빈 값으로', ()=>{
+ const r=TaxIssuance.attach(rows,[inv({approval_number:'T5',customer_id:null,written_date:'2026-01-20',supply_amount:700,vat_amount:0,gross_amount:700})],[]);
+ assert.deepEqual(r.unmatched.map(u=>[u.approval_number,u.customer_id,u.month,u.written_date,u.gross]),[['T5',null,'','2026-01-20',700]]);
+ assert.deepEqual(r.totals,{count:0,gross:0});
+ assert.equal(r.rows[0].issued.count,0);
+});
