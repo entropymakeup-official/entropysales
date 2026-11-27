@@ -1,5 +1,6 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');
 const {buildImport,pickSharedCustomer}=require('../tools/tax-issuance-import-core.cjs');
+const {execFileSync}=require('node:child_process');const fs=require('node:fs');const os=require('node:os');const path=require('node:path');
 const customers=[{id:'c-a',code:'AA',name:'가짜거래처A',biz:'100-00-00001'},{id:'c-s',code:'STC',name:'가짜S',biz:'2222222222'},{id:'c-r',code:'STCR',name:'가짜S(리셀러)',biz:'2222222222'},{id:'c-x',code:'XX',name:'가짜X',biz:'3333333333'},{id:'c-y',code:'YY',name:'가짜Y',biz:'3333333333'}];
 const row=(o)=>({id:'20260131-1',type:'매출',issueDate:'2026-02-01',writeDate:'2026-01-31',partner:'p',partnerRegNo:'1000000001',item:'가짜_1월',supply:1000,tax:0,total:1000,kind:'영세율',reason:'',note:'',...o});
 const base={customers,existing:{approvalNumbers:[],docNumbers:[]},supplierBizNo:'9990000000',now:'2026-11-27T00:00:00Z',confirmations:[]};
@@ -46,4 +47,17 @@ test('계산서 op가 구매확인서 op보다 먼저', ()=>{
  const pc={number:'PKT-1',date:'2026-01-20',buyer:'b',buyerRegNo:'1000000001',amount:1000,qty:'',invoice:'',side:''};
  const r=buildImport({...base,invoices:[row()],confirmations:[pc]});
  assert.deepEqual(r.operations.map(o=>o.table),['tax_invoice_amounts','purchase_confirmations']);
+});
+test('CLI: 파일을 읽어 ops 파일과 보고를 쓴다', ()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'tii-'));
+ const w=(n,v)=>{const p=path.join(dir,n);fs.writeFileSync(p,JSON.stringify(v));return p;};
+ const inv=w('inv.json',[row()]),inv2=w('inv2.json',[row({id:'20251231-1',writeDate:'2025-12-31',issueDate:'2026-01-02'})]);
+ const cus=w('cus.json',customers),ex=w('ex.json',{approvalNumbers:[],docNumbers:[],invoices:[]}),out=path.join(dir,'ops.json');
+ const stdout=execFileSync(process.execPath,[path.join(__dirname,'../tools/tax-issuance-import.cjs'),'--invoices',inv+','+inv2,'--customers',cus,'--existing',ex,'--supplier','000-00-00000','--out',out],{encoding:'utf8'});
+ const saved=JSON.parse(fs.readFileSync(out,'utf8'));
+ assert.equal(saved.operations.length,2);assert.equal(saved.operations[0].values.supplier_business_number,'0000000000');
+ assert.match(stdout,/새 계산서 2건/);
+});
+test('CLI: 필수 인자가 없으면 종료 코드 1', ()=>{
+ assert.throws(()=>execFileSync(process.execPath,[path.join(__dirname,'../tools/tax-issuance-import.cjs')],{stdio:'pipe'}),e=>e.status===1);
 });
