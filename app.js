@@ -3070,7 +3070,9 @@ function filterTax(){
   }).join('')||'<div class="est">데이터 없음</div>';
   const kpi=document.getElementById('tax-issued-kpi');
   if(kpi){
-    if(_purchaseConfirmations===null)kpi.textContent='발급내역을 읽지 못했어요. 새로고침해 주세요.';
+    const _ls=typeof _taxLedgerState==='undefined'?'error':_taxLedgerState.status;
+    if(_ls==='loading'||_ls==='idle')kpi.textContent='발급내역을 불러오는 중이에요.';
+    else if(_ls!=='ready'||_purchaseConfirmations===null)kpi.textContent='발급내역을 읽지 못했어요. 새로고침해 주세요.';
     else{const shown=rows.filter(r=>r.issued?.count);kpi.textContent=`계산서 확인 ${shown.reduce((a,r)=>a+r.issued.count,0)}건 · 합계 ${fmt(shown.reduce((a,r)=>a+r.issued.gross,0))} (클로브 매출 계산서, 작성월 기준. 줄의 월은 발주월이라 출고월이 다르면 어긋날 수 있음)`;}
   }
   const um=document.getElementById('tax-unmatched'),yv=document.getElementById('ft-y')?.value,mv=document.getElementById('ft-m')?.value;

@@ -35,6 +35,8 @@ test('tax invoice and purchase confirmation inserts go through approval with buy
   await assert.rejects(()=>submit(inv({currency:'USD'})),/TAX_INVOICE_AMOUNT_INSERT_INVALID/);
   await assert.rejects(()=>submit(inv({record_kind:'x'})),/TAX_INVOICE_AMOUNT_INSERT_INVALID/);
   await assert.rejects(()=>submit(inv({written_date:null})),/TAX_INVOICE_AMOUNT_INSERT_INVALID/);
+  const noSupply=inv();delete noSupply.values.supply_amount;
+  await assert.rejects(()=>submit(noSupply),/TAX_INVOICE_AMOUNT_INSERT_INVALID/);
   const r1=await submit(inv());assert.equal(r1.status,'pending');
   await login(A);assert.equal((await review(r1.id)).status,'approved');
   // 기존 규칙 유지: update는 customer_id만, delete 금지
@@ -46,6 +48,8 @@ test('tax invoice and purchase confirmation inserts go through approval with buy
   const pc=(over={})=>({table:'purchase_confirmations',action:'insert',values:{doc_number:'P-1',customer_id:RIGHT,buyer_business_number:'1000000002',issued_date:'2026-01-20',amount_krw:1000,qty_text:'10 EA',tax_invoice_approval_number:'T-9',evidence:{source:'utradehub'},...over}});
   await assert.rejects(()=>submit(pc({customer_id:WRONG})),/PURCHASE_CONFIRMATION_BUYER_MISMATCH/);
   await assert.rejects(()=>submit(pc({amount_krw:null})),/PURCHASE_CONFIRMATION_INVALID/);
+  const noAmt=pc();delete noAmt.values.amount_krw;
+  await assert.rejects(()=>submit(noAmt),/PURCHASE_CONFIRMATION_INVALID/);
   const r2=await submit(pc());await login(A);assert.equal((await review(r2.id)).status,'approved');
   await login(U);
   await db.exec('reset role');const p1=(await db.query("select to_jsonb(t) r from purchase_confirmations t where doc_number='P-1'")).rows[0].r;await login(U);

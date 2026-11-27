@@ -8,7 +8,7 @@ declare definition text;
     if jsonb_typeof(op->'values') is distinct from 'object'
      or coalesce(op->'values'->>'approval_number','')='' or coalesce(op->'values'->>'written_date','')='' or coalesce(op->'values'->>'issued_date','')=''
      or coalesce(op->'values'->>'record_kind','') not in ('original','correction') or op->'values'->>'currency' is distinct from 'KRW'
-     or jsonb_typeof(op->'values'->'supply_amount')<>'number' or jsonb_typeof(op->'values'->'vat_amount')<>'number' or jsonb_typeof(op->'values'->'gross_amount')<>'number'
+     or coalesce(jsonb_typeof(op->'values'->'supply_amount'),'')<>'number' or coalesce(jsonb_typeof(op->'values'->'vat_amount'),'')<>'number' or coalesce(jsonb_typeof(op->'values'->'gross_amount'),'')<>'number'
      or (op->'values'->>'supply_amount')::numeric+(op->'values'->>'vat_amount')::numeric<>(op->'values'->>'gross_amount')::numeric then
      raise exception 'TAX_INVOICE_AMOUNT_INSERT_INVALID: 계산서 승인번호·날짜·구분·금액을 확인해야 합니다.';end if;
     if not exists(select 1 from public.customers c where c.id=(nullif(op->'values'->>'customer_id',''))::uuid
@@ -27,7 +27,7 @@ declare definition text;
   if t='purchase_confirmations' then
    if a='insert' then
     if jsonb_typeof(op->'values') is distinct from 'object' or coalesce(op->'values'->>'doc_number','')='' or coalesce(op->'values'->>'issued_date','')=''
-     or jsonb_typeof(op->'values'->'amount_krw')<>'number' then
+     or coalesce(jsonb_typeof(op->'values'->'amount_krw'),'')<>'number' then
      raise exception 'PURCHASE_CONFIRMATION_INVALID: 구매확인서 번호·발급일·금액을 확인해야 합니다.';end if;
     if not exists(select 1 from public.customers c where c.id=(nullif(op->'values'->>'customer_id',''))::uuid
       and pg_catalog.regexp_replace(coalesce(op->'values'->>'buyer_business_number',''),'[^0-9]','','g')<>''

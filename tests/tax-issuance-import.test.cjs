@@ -61,3 +61,32 @@ test('CLI: 파일을 읽어 ops 파일과 보고를 쓴다', ()=>{
 test('CLI: 필수 인자가 없으면 종료 코드 1', ()=>{
  assert.throws(()=>execFileSync(process.execPath,[path.join(__dirname,'../tools/tax-issuance-import.cjs')],{stdio:'pipe'}),e=>e.status===1);
 });
+test('DB에만 있는 계산서(existingInvoices)도 건너뛴다', ()=>{
+ const r=buildImport({...base,existingInvoices:[{approval_number:'20260131-1',customer_id:'c-a',gross_amount:1000}],invoices:[row()]});
+ assert.equal(r.operations.length,0);assert.equal(r.report.skippedExisting,1);assert.equal(r.report.added.invoices,0);
+});
+test('같은 입력 안의 중복 계산서·구매확인서는 한 번만 낸다', ()=>{
+ const pc={number:'PKT-1',date:'2026-01-20',buyerRegNo:'1000000001',amount:1000,qty:'10 EA',invoice:''};
+ const r=buildImport({...base,invoices:[row(),row()],confirmations:[pc,pc]});
+ assert.equal(r.operations.filter(o=>o.table==='tax_invoice_amounts').length,1);
+ assert.equal(r.operations.filter(o=>o.table==='purchase_confirmations').length,1);
+ assert.equal(r.report.skippedExisting,2);
+ // 중복이 후보 목록에 두 번 들어가 연결이 막히지 않는다
+ assert.equal(r.operations.find(o=>o.table==='purchase_confirmations').values.tax_invoice_approval_number,'20260131-1');
+});
+test('STC/STCR 공유 사업자번호 구매확인서는 금액이 유일하게 맞는 거래처로, 아니면 ambiguous', ()=>{
+ const pc={number:'PKT-9',date:'2026-01-20',buyerRegNo:'2222222222',amount:5000,qty:'1 EA',invoice:''};
+ const inv=o=>row({partnerRegNo:'2222222222',item:'가짜_일반',supply:5000,total:5000,...o});
+ // STCR 계산서만 5000원
+ const r=buildImport({...base,existingInvoices:[{approval_number:'X-1',customer_id:'c-r',gross_amount:5000},{approval_number:'X-2',customer_id:'c-s',gross_amount:7000}],confirmations:[pc]});
+ assert.equal(r.operations[0].values.customer_id,'c-r');assert.equal(r.operations[0].values.tax_invoice_approval_number,'X-1');
+ // 이번 입력에서 내보내는 계산서도 후보
+ const r2=buildImport({...base,invoices:[inv({id:'N-1',item:'가짜 리셀'})],confirmations:[pc]});
+ assert.equal(r2.operations.find(o=>o.table==='purchase_confirmations').values.customer_id,'c-r');
+ // 양쪽 모두 같은 금액이면 ambiguous, 방출 안 함
+ const r3=buildImport({...base,existingInvoices:[{approval_number:'X-1',customer_id:'c-r',gross_amount:5000},{approval_number:'X-2',customer_id:'c-s',gross_amount:5000}],confirmations:[pc]});
+ assert.equal(r3.operations.length,0);assert.deepEqual(r3.report.ambiguous,[{id:'PKT-9',bizNo:'2222222222'}]);
+ // 어느 쪽에도 없으면 ambiguous
+ const r4=buildImport({...base,confirmations:[pc]});
+ assert.equal(r4.operations.length,0);assert.equal(r4.report.ambiguous.length,1);
+});
