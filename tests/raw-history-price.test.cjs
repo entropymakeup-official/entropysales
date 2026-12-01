@@ -8,10 +8,10 @@ const HELPERS=['rawHistoryPriceEligible','applyRawHistoryPrice','rawHistoryPrice
 test('the history cutoff is the join date 2026-09-01',()=>{assert.equal(cutoffLine,"const RAW_HISTORY_PRICE_CUTOFF='2026-09-01';");});
 
 // --- upload parsing: alert rows are flagged and default to the calculated price ---
-const row=(patch={},index=1)=>Object.defineProperty({'바코드':'00123','발주일':'2025-10-13','수량':10,'단가':8050,'유형':'Paid',...patch},'__rowNum__',{value:index});
+const row=(patch={},index=1)=>Object.defineProperty({'바코드':'00123','발주일':'2025-10-13','수량':10,'단가':4000,'유형':'Paid',...patch},'__rowNum__',{value:index});
 function upload(rows){
  const nodes={'raw-upload-cust':{value:'Test'},'raw-upload-errors':{innerHTML:'',hidden:true}};
- const c={window:{_rawKeepExcelPrice:true},_savingRawUpload:false,_customers:[{id:'t',name:'Test',supply_rate:35}],_products:[{barcode:'00123',name:'치크',price:16000},{barcode:'00999',name:'틴트',price:18000}],_customerRetailPrices:[],
+ const c={window:{_rawKeepExcelPrice:true},_savingRawUpload:false,_customers:[{id:'t',name:'Test',supply_rate:30}],_products:[{barcode:'00123',name:'Product A',price:10000},{barcode:'00999',name:'Product B',price:20000}],_customerRetailPrices:[],
   CustomerPrices:require('../customer-prices.js'),InvoiceAmounts:require('../invoice-amounts.js'),document:{getElementById:id=>nodes[id]||null},toast(){},om(){},esc:s=>String(s??''),
   FileReader:class{readAsBinaryString(){this.onload({target:{result:'x'}});}},XLSX:{read:()=>({SheetNames:['S'],Sheets:{S:{}}}),utils:{sheet_to_json:()=>rows}}};
  vm.createContext(c);vm.runInContext(source.slice(source.indexOf('function handleRawUpload(input)'),source.indexOf('function discardRawUpload')),c);
@@ -19,16 +19,16 @@ function upload(rows){
  c._showRawPreviewModal=()=>{};c.handleRawUpload({files:[{}],value:'f'});return c;
 }
 test('price-alert rows are flagged, stored at the calculated price, and a new file resets the keep option',()=>{
- const c=upload([row(),row({'바코드':'00999','단가':6300},2)]);
+ const c=upload([row(),row({'바코드':'00999','단가':6000},2)]);
  const items=c.window._rawUploadData[0].items;
- assert.equal(items[0]._priceAlert,true);assert.equal(items[0].price,5600);assert.equal(items[0]._excelPrice,8050);
- assert.equal(items[1]._priceAlert,false);assert.equal(items[1].price,6300);
+ assert.equal(items[0]._priceAlert,true);assert.equal(items[0].price,3000);assert.equal(items[0]._excelPrice,4000);
+ assert.equal(items[1]._priceAlert,false);assert.equal(items[1].price,6000);
  assert.equal(c.window._rawKeepExcelPrice,false);
 });
 
 // --- eligibility and toggling ---
 function helpers(){const h=harness();h.ctx.window._rawUploadData=null;vm.runInContext(cutoffLine,h.ctx);h.load(...HELPERS);return h;}
-const group=(orderDate,extra={})=>({customer:'Demo',orderDate,items:[{name:'치크',barcode:'1',qty:10,price:5600,salesType:'Paid',_priceAlert:true,_excelPrice:8050,_calcPrice:5600},{name:'틴트',barcode:'2',qty:5,price:6300,salesType:'Paid',_priceAlert:false,_excelPrice:6300,_calcPrice:6300}],...extra});
+const group=(orderDate,extra={})=>({customer:'Demo',orderDate,items:[{name:'Product A',barcode:'1',qty:10,price:3000,salesType:'Paid',_priceAlert:true,_excelPrice:4000,_calcPrice:3000},{name:'Product B',barcode:'2',qty:5,price:6000,salesType:'Paid',_priceAlert:false,_excelPrice:6000,_calcPrice:6000}],...extra});
 
 test('only uploads whose every order date is before 2026-09-01 are eligible',()=>{
  const {ctx}=helpers();
@@ -43,19 +43,19 @@ test('keeping Excel prices switches only alert rows and is refused after the cut
  const {ctx}=helpers();
  const groups=[group('2025-10-13')];
  assert.equal(ctx.applyRawHistoryPrice(groups,true),true);
- assert.deepEqual(groups[0].items.map(i=>i.price),[8050,6300]);assert.equal(ctx.window._rawKeepExcelPrice,true);
+ assert.deepEqual(groups[0].items.map(i=>i.price),[4000,6000]);assert.equal(ctx.window._rawKeepExcelPrice,true);
  assert.equal(ctx.applyRawHistoryPrice(groups,false),true);
- assert.deepEqual(groups[0].items.map(i=>i.price),[5600,6300]);assert.equal(ctx.window._rawKeepExcelPrice,false);
+ assert.deepEqual(groups[0].items.map(i=>i.price),[3000,6000]);assert.equal(ctx.window._rawKeepExcelPrice,false);
  const late=[group('2026-09-15')];
- assert.equal(ctx.applyRawHistoryPrice(late,true),false);assert.equal(late[0].items[0].price,5600);
+ assert.equal(ctx.applyRawHistoryPrice(late,true),false);assert.equal(late[0].items[0].price,3000);
  const sent=[group('2025-10-13',{_saveInvoice:{no:'X'}})];
- assert.equal(ctx.applyRawHistoryPrice(sent,true),false);assert.equal(sent[0].items[0].price,5600);
+ assert.equal(ctx.applyRawHistoryPrice(sent,true),false);assert.equal(sent[0].items[0].price,3000);
 });
 
 test('the reason prefix states the exception, line count and Paid difference against the calculated price',()=>{
  const {ctx}=helpers();
  const groups=[group('2025-10-13')];ctx.applyRawHistoryPrice(groups,true);
- assert.equal(ctx.rawHistoryPriceReasonPrefix(groups),'[과거 기록 복원 · 엑셀 단가 유지] 발주일 2026-09-01 이전 주문 1건 · 계산가와 다른 단가 1줄 · Paid 차이 +24,500원(계산가 대비)');
+ assert.equal(ctx.rawHistoryPriceReasonPrefix(groups),'[과거 기록 복원 · 엑셀 단가 유지] 발주일 2026-09-01 이전 주문 1건 · 계산가와 다른 단가 1줄 · Paid 차이 +10,000원(계산가 대비)');
 });
 
 // --- submission ---
@@ -68,20 +68,20 @@ test('a kept-price upload sends Excel prices with the exception tag in front of 
  await h.ctx.confirmRawUpload();
  assert.equal(h.calls.length,1);
  const args=h.calls[0].args;
- assert.deepEqual(args.p_operations[0].items.map(i=>i.price),[8050,6300]);
+ assert.deepEqual(args.p_operations[0].items.map(i=>i.price),[4000,6000]);
  assert.match(args.p_reason,/^\[과거 기록 복원 · 엑셀 단가 유지\] 발주일 2026-09-01 이전 주문 1건[^\n]*\n세금계산서·입금 대조$/);
 });
 test('a normal upload keeps calculated prices and an untouched reason',async()=>{
  const h=submitter([group('2026-11-24')],false);
  await h.ctx.confirmRawUpload();
  assert.equal(h.calls.length,1);
- assert.deepEqual(h.calls[0].args.p_operations[0].items.map(i=>i.price),[5600,6300]);
+ assert.deepEqual(h.calls[0].args.p_operations[0].items.map(i=>i.price),[3000,6000]);
  assert.equal(h.calls[0].args.p_reason,'세금계산서·입금 대조');
 });
 test('a kept-price flag on a post-cutoff upload or a tampered price is never submitted',async()=>{
  const late=submitter([group('2026-09-15')],true);
  await late.ctx.confirmRawUpload();assert.equal(late.calls.length,0);
- const tampered=[group('2026-11-24')];tampered[0].items[0].price=8050;
+ const tampered=[group('2026-11-24')];tampered[0].items[0].price=4000;
  const h=submitter(tampered,false);await h.ctx.confirmRawUpload();assert.equal(h.calls.length,0);
 });
 
