@@ -9,6 +9,26 @@ const opt=(map,sel)=>Object.entries(map).map(([k,v])=>`<option value="${esc(k)}"
 const nameOf=(email,people)=>String(email||'')==='system'?'시스템':(people||[]).find(p=>p.email===String(email||'').toLowerCase())?.display_name||String(email||'').split('@')[0];
 const storageName=n=>M.safeFileName(n).replace(/[^A-Za-z0-9._-]/g,'_');
 const fmtDay=d=>d?String(d).slice(5).replace('-','/'):'미정';
+const flexOk=u=>/^https:\/\/flex\.team\//.test(String(u||''))&&!/[<>|"'\s]/.test(String(u||''));
+const flexMissing=r=>M.needsFlex(r.type_code,{})&&!String(r.flex_url||'').trim();
+function fieldInput(f,val,ctx){
+ const nm=`d.${f.key}`,idn=`sp-f-d-${f.key}`;
+ if(f.kind==='select')return `<select id="${idn}" name="${nm}">${opt({'':'선택',...f.options},val==null?'':String(val))}</select>`;
+ if(f.kind==='check')return `<input type="checkbox" id="${idn}" name="${nm}" value="1"${val===true?' checked':''}>`;
+ if(f.kind==='textarea')return `<textarea id="${idn}" name="${nm}" maxlength="${f.max||1000}">${esc(val??'')}</textarea>`;
+ if(f.kind==='date')return `<input type="date" id="${idn}" name="${nm}" value="${esc(val??'')}">`;
+ if(f.kind==='orders'){const sel=new Set(Array.isArray(val)?val:[]);return `<select id="${idn}" name="${nm}" multiple size="5">${(ctx.invoices||[]).map(i=>`<option value="${esc(i.id)}"${sel.has(i.id)?' selected':''}>${esc(i.no)} ${esc(i.customer||'')}</option>`).join('')}</select>`;}
+ const type=f.kind==='email'?'email':'text',mode=f.kind==='money'?' inputmode="numeric"':'';
+ return `<input type="${type}" id="${idn}" name="${nm}"${mode} maxlength="${f.max||40}" value="${esc(val??'')}">`;
+}
+function fieldText(f,v,invoices){
+ if(v==null||v===''||(Array.isArray(v)&&!v.length))return '';
+ if(f.kind==='select')return f.options[v]||String(v);
+ if(f.kind==='check')return v===true?'예':'';
+ if(f.kind==='money')return M.money(v)==null?String(v):M.money(v).toLocaleString('ko-KR');
+ if(f.kind==='orders')return v.map(id=>(invoices||[]).find(i=>i.id===id)?.no||'목록에 없는 주문').join(', ');
+ return String(v);
+}
 const DAY=86400000,HOUR=3600000,KST=9*HOUR;
 
 function createApi(client,{uuid,now=()=>Date.now()}={}){
@@ -33,15 +53,27 @@ function createApi(client,{uuid,now=()=>Date.now()}={}){
    return {requests,files,handlers:(handlers||[]).filter(h=>h.is_active),people:people||[],invoices:invoices||[]};
   },
   async loadDetail(id){
-   const [comments,history]=await Promise.all([
+   const [comments,history,details]=await Promise.all([
     need(client.from('support_request_comments').select('*').eq('request_id',id).order('created_at')),
-    need(client.from('support_request_history').select('*').eq('request_id',id).order('changed_at'))]);
-   return {comments:comments||[],history:history||[]};
+    need(client.from('support_request_history').select('*').eq('request_id',id).order('changed_at')),
+    need(client.from('support_request_details').select('details').eq('request_id',id).limit(1))]);
+   return {comments:comments||[],history:history||[],details:(details&&details[0]?.details)||null};
   },
-  async create(draft){
-   const errors=M.validateDraft(draft);if(errors.length)throw new Error(errors.join(' '));
-   const row=await need(client.from(T).insert(M.toInsertRow(draft)).select().single());
-   if(!row?.id)throw new Error('UNCONFIRMED');return row;
+  async create(draft,{nowMs=now(),fileCount=0}={}){
+   const errors=M.validateDraft(draft,{create:true,nowMs,fileCount});if(errors.length)throw new Error(errors.join(' '));
+   const row=await need(client.rpc('support_create_request',{p_request:M.toInsertRow({...draft,amount_text:''}),p_details:draft.details||{}}));
+   const r=Array.isArray(row)?row[0]:row;
+   if(!r?.id)throw new Error('UNCONFIRMED');return r;
+  },
+  async saveDetails(id,details){
+   await need(client.from('support_request_details').upsert({request_id:id,details},{onConflict:'request_id'}).select());
+  },
+  async loadOrderInfo(invoiceIds,customerNames=[]){
+   const ids=[...new Set(invoiceIds||[])].filter(Boolean),names=[...new Set(customerNames||[])].filter(Boolean);
+   const [items,customers]=await Promise.all([
+    ids.length?need(client.from('invoice_items').select('invoice_id,sales_type,qty,price,amount_override').in('invoice_id',ids)):[],
+    names.length?need(client.from('customers').select('name,biz,tax').in('name',names)):[]]);
+   return {items:items||[],customers:customers||[]};
   },
   async update(id,fromStatus,patch){
    const rows=await need(client.from(T).update(patch).eq('id',id).eq('status_code',fromStatus).select());
@@ -78,7 +110,7 @@ function createApi(client,{uuid,now=()=>Date.now()}={}){
 // ── 순수 렌더링(테스트 대상) ──
 const STATUS_BADGE={requested:'bg-blue',in_progress:'bg-amber',done:'bg-green',on_hold:'bg-coral',canceled:'bg-gray'};
 const TAB_LABELS={todo:'처리할 일',hold:'보류',done:'완료',canceled:'취소',mine:'내 요청'};
-const HISTORY_LABELS={created:'등록',status:'상태',due_date:'기한',result:'결과',invoice:'연결 주문'};
+const HISTORY_LABELS={created:'등록',status:'상태',due_date:'기한',result:'결과',invoice:'연결 주문',details:'상세',flex:'Flex 링크'};
 const EMPTY_TEXT={todo:'처리할 요청이 없어요.',hold:'보류 중인 요청이 없어요.',done:'최근 30일 완료가 없어요.',canceled:'취소된 요청이 없어요.',mine:'내가 올린 요청이 없어요.'};
 const kstTime=v=>{const t=Date.parse(v);return Number.isFinite(t)?new Date(t+KST).toISOString().slice(5,16).replace('T',' ').replace('-','/'):String(v||'');};
 const pendingKey=p=>p?p.kind+':'+(p.to||''):'';
@@ -94,8 +126,8 @@ function renderList(rows,ctx){
  const people=[...(ctx.people||[]),...(ctx.handlers||[])];
  return `<div class="tw"><table class="lg-table"><thead><tr><th>종류</th><th>제목</th><th>거래처·제출처</th><th>기한</th><th>요청자</th><th>상태</th></tr></thead><tbody>${rows.map(r=>{
   const late=M.isLate(r,ctx.nowMs),n=resultCount(ctx.files,r.id);
-  return `<tr class="lg-row${late?' late':''}" data-open="${esc(r.id)}"><td class="lg-nowrap">${esc(M.TYPES[r.type_code]||r.type_code)}</td>`
-   +`<td class="lg-title-cell"><button type="button" class="lg-link" data-open="${esc(r.id)}">${esc(r.title_text)}</button>${n?` <span class="lg-muted" title="발급본 ${n}개"><i class="ti ti-file-check"></i>${n}</span>`:''}${r.slack_state_code==='failed'?' <span class="badge bg-red lg-warn" title="슬랙 알림을 보내지 못했어요">알림 실패</span>':''}</td>`
+  return `<tr class="lg-row${late?' late':''}" data-open="${esc(r.id)}"><td class="lg-nowrap">${esc(M.TYPE_LABELS[r.type_code]||r.type_code)}</td>`
+   +`<td class="lg-title-cell"><button type="button" class="lg-link" data-open="${esc(r.id)}">${esc(r.title_text)}</button>${n?` <span class="lg-muted" title="발급본 ${n}개"><i class="ti ti-file-check"></i>${n}</span>`:''}${r.slack_state_code==='failed'?' <span class="badge bg-red lg-warn" title="슬랙 알림을 보내지 못했어요">알림 실패</span>':''}${flexMissing(r)?' <span class="badge bg-amber">Flex 미기록</span>':''}</td>`
    +`<td>${esc(r.counterparty_text)}</td><td class="lg-nowrap${late?' lg-late':''}">${esc(fmtDay(r.due_date))}${late?' · 지남':''}</td>`
    +`<td class="lg-nowrap">${esc(nameOf(r.requester_email,people))}</td><td>${badge(r.status_code)}</td></tr>`;}).join('')}</tbody></table></div>`;
 }
@@ -108,7 +140,8 @@ function renderPending(r,p){
  if(p.kind==='result'){title='결과 수정';body=ta('result_text','결과 <small>승인번호 등 · 슬랙에 보여요</small>',r.result_text||'',M.LIMITS.result,' data-autofocus');}
  else{
   const to=p.to;title=`${M.STATUSES[to]}(으)로 바꾸기`;
-  if(to==='done')body+=ta('result_text','결과 <small>선택 · 승인번호 등 · 슬랙에 보여요</small>',r.result_text||'',M.LIMITS.result,' data-autofocus');
+  if(to==='done')body+=M.needsResultFile(r.type_code)?ta('result_text','결과 <small>선택 · 승인번호 등 · 슬랙에 보여요</small>',r.result_text||'',M.LIMITS.result,' data-autofocus')
+   :ta('result_text','처리 결과 <small>필수 · 슬랙에 보여요</small>',r.result_text||'',M.LIMITS.result,' required data-autofocus');
   if(M.needsNote(r.status_code,to))body+=ta('status_note_text','사유 <small>필수</small>','',M.LIMITS.statusNote,' required data-autofocus');
   else if(to==='canceled')body+=ta('status_note_text','취소 사유 <small>선택</small>','',M.LIMITS.statusNote,' data-autofocus');
  }
@@ -132,17 +165,23 @@ function renderDetail(r,ctx){
  const canDelFile=f=>ctx.isHandler||(String(f.created_by||'').toLowerCase()===me&&!closed);
  const canDelComment=c=>String(c.author_email||'').toLowerCase()===me&&ctx.nowMs-Date.parse(c.created_at)<24*HOUR;
  const pendingTo=ctx.pending?.to;
- const needResult=ctx.isHandler&&next.includes('done')&&!resultCount(files,r.id);
- return `<header class="lg-dh"><div><p class="lg-kicker">${esc(M.TYPES[r.type_code]||r.type_code)}</p><h2 id="sp-detail-title">${esc(r.title_text)}</h2></div><button type="button" class="btn" data-act="close-detail">닫기</button></header>`
- +`<div class="lg-status">${badge(r.status_code)}${late?' <span class="badge bg-red">기한 지남</span>':''}${r.slack_state_code==='failed'?' <span class="badge bg-red lg-warn">알림 실패</span> <span class="lg-muted">슬랙 알림을 보내지 못했어요. 담당자에게 직접 알려 주세요.</span>':''}</div>`
+ const fileType=M.needsResultFile(r.type_code);
+ const needResult=ctx.isHandler&&next.includes('done')&&fileType&&!resultCount(files,r.id);
+ return `<header class="lg-dh"><div><p class="lg-kicker">${esc(M.TYPE_LABELS[r.type_code]||r.type_code)}</p><h2 id="sp-detail-title">${esc(r.title_text)}</h2></div><button type="button" class="btn" data-act="close-detail">닫기</button></header>`
+ +`<div class="lg-status">${badge(r.status_code)}${late?' <span class="badge bg-red">기한 지남</span>':''}${r.slack_state_code==='failed'?' <span class="badge bg-red lg-warn">알림 실패</span> <span class="lg-muted">슬랙 알림을 보내지 못했어요. 담당자에게 직접 알려 주세요.</span>':''}${flexMissing(r)?' <span class="badge bg-amber" data-flex-missing>Flex 미기록</span>':''}</div>`
  +(ctx.note?`<p class="lg-note" role="status">${esc(ctx.note)}</p>`:'')
  +`<dl class="lg-fields">${field('거래처·제출처',r.counterparty_text)}${field('요청',nameOf(r.requester_email,people))}`
- +`${field('필요 기한',fmtDay(r.due_date)+(late?' (지남)':''),late?' lg-late':'')}${field('작성일·기준일',r.issue_date)}${field('금액',r.amount_text)}`
+ +`${field('필요 기한',fmtDay(r.due_date)+(late?' (지남)':''),late?' lg-late':'')}${r.issue_date?field('작성일·기준일',r.issue_date):''}${r.amount_text?field('금액',r.amount_text):''}`
  +`${field('연결 주문',inv?`${inv.no} ${inv.customer||''}`:(r.invoice_id?'목록에 없는 주문':''))}${field('요청 내용',r.note_text,' lg-wide')}`
+ +`${field('요약',r.summary_text,' lg-wide')}<div class="lg-f lg-wide"><dt>Flex</dt><dd>${flexOk(r.flex_url)?`<a href="${esc(r.flex_url)}" target="_blank" rel="noopener noreferrer">Flex 문서 열기</a>`:'-'}</dd></div>`
  +`${field('결과(승인번호 등)',r.result_text,' lg-wide')}${r.done_at?field('완료',kstTime(r.done_at)):''}${r.status_note_text?field('사유',r.status_note_text,' lg-wide'):''}</dl>`
+ +`<section class="lg-sec"><h3>상세</h3>${!(ctx.isHandler||owner)?'<p class="lg-muted">상세는 요청자와 경영지원 담당자만 볼 수 있어요.</p>'
+   :ctx.details==null?'<p class="lg-muted">상세 없음(이전 요청)</p>'
+   :`<dl class="lg-fields">${M.visibleFields(r.type_code,ctx.details,r).map(f=>{const t=fieldText(f,ctx.details[f.key],ctx.invoices);return t?field(f.label,t,f.kind==='textarea'?' lg-wide':''):'';}).join('')||'<p class="lg-muted">적힌 상세가 없어요.</p>'}</dl>`}</section>`
  +((next.length||canEdit||canResult)?`<section class="lg-sec"><h3>처리</h3><div class="lg-actions">${next.map(to=>`<button type="button" class="btn${pendingTo===to?' btn-primary':''}" data-to="${esc(to)}">${esc(M.STATUSES[to])}</button>`).join('')}`
   +`${canEdit?'<button type="button" class="btn" data-act="edit-summary"><i class="ti ti-pencil"></i> 요약 수정</button>':''}${canResult?'<button type="button" class="btn" data-act="edit-result">결과 수정</button>':''}</div>`
   +(needResult?'<p class="lg-hint">완료하려면 아래 첨부에서 종류를 "발급본"으로 골라 파일을 먼저 올려 주세요.</p>':'')
+  +(ctx.isHandler&&next.includes('done')&&!fileType?'<p class="lg-hint">이 종류는 완료할 때 처리 결과를 적으면 완료돼요.</p>':'')
   +renderPending(r,ctx.pending)+`</section>`:'')
  +(ctx.error?`<p class="lg-error" role="alert">${esc(ctx.error)}</p>`:'')
  +`<section class="lg-sec"><h3>첨부${canSeeFiles?` <span class="lg-count">${files.length}</span>`:''}</h3>`
@@ -156,32 +195,56 @@ function renderDetail(r,ctx){
    return `<li>${esc(kstTime(h.changed_at))} · ${esc(nameOf(h.changed_by_text,people))} · ${esc(HISTORY_LABELS[h.field_code]||h.field_code)}${h.field_code==='created'?'':`: ${esc(show(h.from_text))} → ${esc(show(h.to_text))}`}</li>`;}).join('')}</ol></details>`;
 }
 
+const MONEY_KEYS=new Set(Object.values(M.FIELDS).flat().filter(f=>f.kind==='money').map(f=>f.key));
+function readDraft(form){
+ const d={details:{}};
+ for(const el of form.querySelectorAll('[name]')){
+  if(el.type==='file')continue;
+  if(!String(el.name).startsWith('d.')){d[el.name]=el.value;continue;}
+  const k=el.name.slice(2);
+  if(el.type==='checkbox')d.details[k]=Boolean(el.checked);
+  else if(el.multiple)d.details[k]=Array.from(el.selectedOptions||[]).map(o=>o.value);
+  else if(MONEY_KEYS.has(k)){const n=M.money(el.value);d.details[k]=n==null?String(el.value||'').trim():n;}
+  else d.details[k]=String(el.value??'').trim();
+ }
+ for(const [k,v] of Object.entries(d.details))if(v===''||(Array.isArray(v)&&!v.length))delete d.details[k];
+ return d;
+}
+
 function renderForm(d,ctx){
- const edit=ctx.mode==='edit';
+ const edit=ctx.mode==='edit',det=d.details||{},type=d.type_code||'';
  const fg=(name,label,input,wide)=>`<div class="fg${wide?' lg-wide':''}"><label for="sp-f-${name}">${label}</label>${input}</div>`;
  const id=n=>`id="sp-f-${n}" name="${n}"`;
+ const types=edit&&!M.TYPES[type]&&M.TYPE_LABELS[type]?{...M.TYPES,[type]:M.TYPE_LABELS[type]}:M.TYPES;
+ const flexReq=type&&M.needsFlex(type,det);
+ const fields=type&&!ctx.legacy?M.visibleFields(type,det,d):[];
+ const detailHtml=fields.map(f=>fg(`d-${f.key}`,`${esc(f.label)}${f.hint?` <small>${esc(f.hint)}</small>`:''}`,fieldInput(f,det[f.key],ctx),f.kind==='textarea'||f.kind==='orders')).join('');
+ const taxTools=type==='tax_invoice'&&!ctx.legacy?`<div class="lg-wide lg-row-btns"><button type="button" class="btn" data-act="fill-orders">주문으로 금액 채우기</button><button type="button" class="btn" data-act="copy-flex">Flex에 붙여넣을 내용 복사</button></div>`:'';
  return `<form class="lg-form" data-form="${edit?'edit':'create'}" novalidate><header class="lg-dh"><h2>${edit?'요약 수정':'새 경영지원 요청'}</h2><button type="button" class="btn" data-act="close-form">닫기</button></header>`
- +`<div class="lg-form-grid">${fg('type_code','서류 종류',`<select ${id('type_code')}>${opt({'':'선택',...M.TYPES},d.type_code||'')}</select>`)}`
+ +`<div class="lg-form-grid">${fg('type_code','요청 종류',`<select ${id('type_code')} data-act="type">${opt({'':'선택',...types},type)}</select>`)}`
  +fg('due_date','필요 기한 <small>비워 두면 미정</small>',`<input type="date" ${id('due_date')} value="${esc(d.due_date||'')}">`)
  +fg('title_text','제목',`<input ${id('title_text')} maxlength="${M.LIMITS.title}" value="${esc(d.title_text||'')}" placeholder="예: 데모거래처 11월 세금계산서">`,true)
- +fg('counterparty_text','거래처·제출처',`<input ${id('counterparty_text')} maxlength="${M.LIMITS.counterparty}" value="${esc(d.counterparty_text||'')}">`,true)
- +fg('amount_text','금액 <small>선택 · 통화 포함</small>',`<input ${id('amount_text')} maxlength="${M.LIMITS.amount}" value="${esc(d.amount_text||'')}" placeholder="예: 공급가 12,000,000원 + VAT">`)
- +fg('issue_date','작성일·기준일 <small>선택</small>',`<input type="date" ${id('issue_date')} value="${esc(d.issue_date||'')}">`)
- +fg('note_text','요청 내용',`<textarea ${id('note_text')} maxlength="${M.LIMITS.note}" placeholder="품목·사업자번호·제출처 요구사항 등">${esc(d.note_text||'')}</textarea>`,true)
- +fg('invoice_id','연결 주문 <small>선택</small>',`<select ${id('invoice_id')}><option value="">없음</option>${d.invoice_id&&!(ctx.invoices||[]).some(i=>i.id===d.invoice_id)?`<option value="${esc(d.invoice_id)}" selected>현재 연결 주문(목록에 없음)</option>`:''}${(ctx.invoices||[]).map(i=>`<option value="${esc(i.id)}"${i.id===d.invoice_id?' selected':''}>${esc(i.no)} ${esc(i.customer||'')}</option>`).join('')}</select>`,true)
+ +fg('counterparty_text','상대 거래처·기관',`<input ${id('counterparty_text')} maxlength="${M.LIMITS.counterparty}" value="${esc(d.counterparty_text||'')}">`,true)
+ +(type?'':'<p class="lg-hint lg-wide">종류를 고르면 그 종류에 필요한 칸이 나와요.</p>')
+ +detailHtml+taxTools
+ +(type?fg('flex_url',`Flex 문서 링크 <small>${flexReq?'필수 · Flex에 먼저 상신한 뒤 링크를 붙여 주세요':'선택'}</small>`,`<input ${id('flex_url')} maxlength="${M.LIMITS.flex}" value="${esc(d.flex_url||'')}" placeholder="https://flex.team/...">`,true):'')
+ +(ctx.legacy?fg('amount_text','금액 <small>이전 요청</small>',`<input ${id('amount_text')} maxlength="${M.LIMITS.amount}" value="${esc(d.amount_text||'')}">`)
+   +fg('issue_date','작성일·기준일 <small>이전 요청</small>',`<input type="date" ${id('issue_date')} value="${esc(d.issue_date||'')}">`):'')
+ +fg('note_text','메모',`<textarea ${id('note_text')} maxlength="${M.LIMITS.note}">${esc(d.note_text||'')}</textarea>`,true)
+ +`<p class="lg-hint lg-wide">로그인 정보는 적지 말고 보관 위치만 적어 주세요. 계좌번호는 증빙 파일로 첨부해 주세요.</p>`
  +`</div>`
- +(edit?'':fg('files','첨부 <small>발주서·CI 등 근거 · 요청자와 담당자만 봐요 · 파일당 20MB</small>','<input type="file" id="sp-f-files" name="files" multiple>',true))
+ +(edit?'':fg('files','첨부 <small>근거 서류 · 요청자와 담당자만 봐요 · 파일당 20MB</small>','<input type="file" id="sp-f-files" name="files" multiple>',true))
  +`<p class="lg-error" id="sp-form-error" role="alert"></p>`
  +`<footer class="lg-row-btns"><button type="button" class="btn" data-act="close-form">취소</button><button type="submit" class="btn btn-primary">${edit?'수정 저장':'요청 올리기'}</button></footer></form>`;
 }
 
 // ── 화면 연결 ──
-function mountTab({document,client,onMessage=()=>{},now=()=>Date.now(),confirm=m=>root.confirm(m),open=u=>root.open(u,'_blank'),pageUrl=''}){
+function mountTab({document,client,onMessage=()=>{},now=()=>Date.now(),confirm=m=>root.confirm(m),open=u=>root.open(u,'_blank'),pageUrl='',clipboard=root.navigator?.clipboard}){
  const $=id=>document.getElementById(id);
  const api=createApi(client,{now});
  const EMPTY=()=>({requests:[],files:[],handlers:[],people:[],invoices:[]});
  const state={active:false,loaded:false,loading:false,error:'',email:'',isHandler:false,data:EMPTY(),tab:'todo',q:'',
-  selected:null,detail:{comments:[],history:[]},detailLoading:false,pending:null,detailError:'',detailNote:'',busy:false,form:null,editTarget:null,pendingOpen:null,ready:Promise.resolve(),commentDraft:'',renderedId:null};
+  selected:null,detail:{comments:[],history:[],details:null},detailLoading:false,detailLoaded:false,pending:null,detailError:'',detailNote:'',busy:false,form:null,editTarget:null,pendingOpen:null,ready:Promise.resolve(),commentDraft:'',renderedId:null,formDraft:null};
  let generation=0;
  const say=t=>{if(t)onMessage(t);};
  const current=()=>state.data.requests.find(r=>r.id===state.selected);
@@ -215,12 +278,12 @@ function mountTab({document,client,onMessage=()=>{},now=()=>Date.now(),confirm=m
  function drawDetail(){
   const d=$('sp-detail'),r=current();if(!d||!r)return;
   captureInputs();
-  d.innerHTML=renderDetail(r,{...ctx(),...state.detail,loading:state.detailLoading,pending:state.pending,error:state.detailError,note:state.detailNote,commentDraft:state.commentDraft});
+  d.innerHTML=renderDetail(r,{...ctx(),...state.detail,loading:state.detailLoading,pending:state.pending,error:state.detailError,note:state.detailNote,commentDraft:state.commentDraft,details:state.detail.details??null});
   state.renderedId=r.id;
   if(state.busy)setBusy(true);
  }
  function focusPending(){try{$('sp-detail')?.querySelector?.('[data-autofocus]')?.focus?.();}catch(_){}}
- function closeDetail(){state.selected=null;state.renderedId=null;state.commentDraft='';state.pending=null;state.detailError='';state.detailNote='';state.detail={comments:[],history:[]};const d=$('sp-detail');dlgClose(d);if(d)d.innerHTML='';}
+ function closeDetail(){state.selected=null;state.renderedId=null;state.commentDraft='';state.pending=null;state.detailError='';state.detailNote='';state.detail={comments:[],history:[],details:null};state.detailLoaded=false;const d=$('sp-detail');dlgClose(d);if(d)d.innerHTML='';}
  function closeForm(){state.form=null;state.editTarget=null;const f=$('sp-form');dlgClose(f);if(f)f.innerHTML='';}
 
  async function openDetail(id,{keep=false}={}){
@@ -229,10 +292,10 @@ function mountTab({document,client,onMessage=()=>{},now=()=>Date.now(),confirm=m
   state.selected=id;
   if(!keep||!same){captureInputs();state.pending=null;state.detailError='';state.detailNote='';state.commentDraft='';state.renderedId=null;}
   if(!current()){closeDetail();say('요청을 찾지 못했어요. 닫힌 지 180일이 지났거나 지워진 요청일 수 있어요.');return;}
-  state.detail={comments:[],history:[]};state.detailLoading=true;
+  state.detail={comments:[],history:[],details:null};state.detailLoaded=false;state.detailLoading=true;
   const g=generation;
   drawDetail();dlgOpen($('sp-detail'));
-  try{const det=await api.loadDetail(id);if(g!==generation||state.selected!==id)return;state.detail=det;}
+  try{const det=await api.loadDetail(id);if(g!==generation||state.selected!==id)return;state.detail=det;state.detailLoaded=true;}
   catch(e){if(g!==generation||state.selected!==id)return;state.detailError='댓글과 이력을 불러오지 못했어요: '+(e?.message||e);}
   state.detailLoading=false;drawDetail();
  }
@@ -272,7 +335,7 @@ function mountTab({document,client,onMessage=()=>{},now=()=>Date.now(),confirm=m
  function chooseStatus(to){
   const r=current();if(!r||state.busy)return;
   if(to==='done'||to==='canceled'||M.needsNote(r.status_code,to)){
-   if(to==='done'&&!resultCount(state.data.files,r.id))return fail(M.errorMessage('SUPPORT_RESULT_FILE_REQUIRED'));
+   if(to==='done'&&M.needsResultFile(r.type_code)&&!resultCount(state.data.files,r.id))return fail(M.errorMessage('SUPPORT_RESULT_FILE_REQUIRED'));
    state.pending={kind:'status',to};state.detailError='';drawDetail();focusPending();return;
   }
   return saveStatus(r,to,{});
@@ -280,7 +343,7 @@ function mountTab({document,client,onMessage=()=>{},now=()=>Date.now(),confirm=m
  function saveStatus(r,to,fields){
   const owner=state.email===String(r.requester_email||'').toLowerCase();
   const patch={status_code:to,...fields};
-  const check=M.checkTransition({isHandler:state.isHandler,isOwner:owner,from:r.status_code,to,fields:{...r,...patch},resultFiles:resultCount(state.data.files,r.id)});
+  const check=M.checkTransition({isHandler:state.isHandler,isOwner:owner,from:r.status_code,to,type:r.type_code,fields:{...r,...patch},resultFiles:resultCount(state.data.files,r.id)});
   if(!check.ok)return fail(check.reason);
   return run(async()=>{await api.update(r.id,r.status_code,patch);state.pending=null;},`${M.STATUSES[to]}(으)로 바꿨어요.`);
  }
@@ -299,20 +362,77 @@ function mountTab({document,client,onMessage=()=>{},now=()=>Date.now(),confirm=m
 
  function openForm(mode,draft){
   const f=$('sp-form');if(!state.active||!f)return;
-  state.form={mode};
-  f.innerHTML=renderForm(draft,{invoices:state.data.invoices,mode});dlgOpen(f);
+  state.form={mode,legacy:mode==='edit'&&draft.details==null};
+  state.formDraft=draft;
+  f.innerHTML=renderForm(draft,{invoices:state.data.invoices,mode,legacy:state.form.legacy});dlgOpen(f);
   try{f.querySelector?.('select,input')?.focus?.();}catch(_){}
  }
+ function redrawForm(){
+  const f=$('sp-form'),form=f?.querySelector?.('form');if(!form||!state.form)return;
+  const d=readDraft(form);state.formDraft={...state.formDraft,...d,details:{...d.details}};
+  repaintForm();
+ }
+ // 다시 그려도 고른 첨부 파일은 남기려고 파일 입력 칸을 그대로 옮겨 붙인다.
+ function repaintForm(){
+  const f=$('sp-form');if(!f||!state.form)return;
+  const old=$('sp-f-files');
+  f.innerHTML=renderForm(state.formDraft,{invoices:state.data.invoices,mode:state.form.mode,legacy:state.form.legacy});
+  const fresh=$('sp-f-files');if(old&&fresh&&old!==fresh)fresh.replaceWith?.(old);
+ }
  function openNew(){if(!state.active||!state.loaded)return;state.editTarget=null;openForm('create',{});}
- function openEdit(){const r=current();if(!r)return;state.editTarget={id:r.id,status_code:r.status_code};openForm('edit',{...r});}
+ function openEdit(){
+  const r=current();if(!r)return;
+  if(state.detailLoading||!state.detailLoaded)return fail('상세를 불러온 뒤에 고칠 수 있어요.');
+  state.editTarget={id:r.id,status_code:r.status_code,type_code:r.type_code};openForm('edit',{...r,details:state.detail.details??null});
+ }
  const formError=t=>{const el=$('sp-form-error');if(el)el.textContent=t||'';};
+ async function fillOrders(){
+  const form=$('sp-form')?.querySelector?.('form');if(!form||state.busy)return;
+  const d=readDraft(form),ids=d.details.invoice_ids||[];
+  if(!ids.length)return formError('포함 주문을 먼저 골라 주세요.');
+  const invs=ids.map(id=>state.data.invoices.find(i=>i.id===id)).filter(Boolean);
+  setBusy(true);
+  try{
+   const info=await api.loadOrderInfo(ids,invs.map(i=>i.customer));
+   if(!state.form)return;
+   const total=M.paidTotal(info.items);
+   const cust=info.customers.find(c=>c.name===invs[0]?.customer);
+   const det={...d.details,total_amount:total};
+   const kind=det.tax_kind||({'과세':'taxable','영세':'zero'}[cust?.tax]||'');
+   const taxable=kind==='taxable';
+   if(!det.tax_kind&&kind)det.tax_kind=kind;
+   if(taxable){const s=M.splitVat(total);det.supply_amount=s.supply;det.vat_amount=s.vat;}else if(kind){det.supply_amount=total;det.vat_amount=0;}
+   if(!det.biz_no&&cust?.biz)det.biz_no=cust.biz;
+   state.formDraft={...state.formDraft,...d,counterparty_text:d.counterparty_text||invs[0]?.customer||'',details:det};
+   repaintForm();
+   formError(!kind?'과세 구분을 알 수 없어 합계만 채웠어요. 과세 구분을 고른 뒤 공급가액·세액을 확인해 주세요.':taxable?'유상 품목 합계로 채웠어요. 공급가·세액은 합계÷1.1로 나눈 값이라, 거래처 마감내역과 다르면 고치고 금액 근거를 적어 주세요.':'유상 품목 합계로 채웠어요.');
+  }catch(e){formError(M.errorMessage(e));}
+  finally{setBusy(false);}
+ }
+ async function copyFlex(){
+  const form=$('sp-form')?.querySelector?.('form');if(!form)return;
+  const text=M.flexCopyText(readDraft(form).details,state.data.invoices);
+  try{await clipboard.writeText(text);formError('Flex에 붙여넣을 내용을 복사했어요.');}
+  catch(_){formError('복사하지 못했어요. 아래 내용을 직접 복사해 주세요:\n'+text);}
+ }
+ const pwTexts=draft=>[draft.title_text,draft.note_text,...Object.values(draft.details).map(v=>Array.isArray(v)?'':String(v))];
  async function submitEdit(form){
   if(state.busy)return;const t=state.editTarget;if(!t)return;
-  const draft=readForm(form),errors=M.validateDraft(draft);
+  const draft=readDraft(form),legacy=Boolean(state.form?.legacy),hasDetails=!legacy;
+  const errors=M.validateDraft(draft,{typeChanged:!legacy&&draft.type_code!==t.type_code});
   if(errors.length)return formError(errors.join(' '));
+  if(M.passwordHit(pwTexts(draft))
+     &&!confirm('비밀번호처럼 보이는 내용이 있어요. 로그인 정보는 적지 말고 보관 위치만 적어 주세요. 그래도 저장할까요?'))return;
   setBusy(true);formError('');
-  try{await api.update(t.id,t.status_code,M.toInsertRow(draft));closeForm();state.detailNote='요약을 저장했어요.';say(state.detailNote);await reload();}
-  catch(e){
+  try{
+   const row=M.toInsertRow(hasDetails?draft:{...draft,summary_text:state.formDraft?.summary_text,invoice_id:state.formDraft?.invoice_id,details:undefined});
+   await api.update(t.id,t.status_code,row);
+   if(hasDetails){
+    try{await api.saveDetails(t.id,draft.details);}
+    catch(e){formError('요약은 저장했지만 상세는 저장하지 못했어요: '+M.errorMessage(e));await reload();return;}
+   }
+   closeForm();state.detailNote='요약을 저장했어요.';say(state.detailNote);await reload();
+  }catch(e){
    if(!isStale(e)){formError(M.errorMessage(e));return;}
    formError(STALE_TEXT);await reload();
    const fresh=state.data.requests.find(x=>x.id===t.id);
@@ -322,13 +442,15 @@ function mountTab({document,client,onMessage=()=>{},now=()=>Date.now(),confirm=m
  }
  async function submitCreate(form){
   if(state.busy)return;
-  const draft=readForm(form),errors=M.validateDraft(draft);
+  const draft=readDraft(form),picked=Array.from($('sp-f-files')?.files||[]);
+  const errors=M.validateDraft(draft,{create:true,nowMs:now(),fileCount:picked.length});
   if(errors.length)return formError(errors.join(' '));
-  const picked=Array.from($('sp-f-files')?.files||[]);
+  if(M.passwordHit(pwTexts(draft))
+     &&!confirm('비밀번호처럼 보이는 내용이 있어요. 로그인 정보는 적지 말고 보관 위치만 적어 주세요. 그래도 올릴까요?'))return;
   setBusy(true);formError('');
   let row=null;
   try{
-   row=await api.create(draft);const failed=[];
+   row=await api.create(draft,{nowMs:now(),fileCount:picked.length});const failed=[];
    for(const f of picked){try{await api.uploadFile(row.id,f,'request');}catch(e){failed.push(f.name);}}
    closeForm();state.tab='mine';state.selected=row.id;state.pending=null;state.detailError='';
    state.detailNote=failed.length?`요청은 올라갔고, ${failed.join(', ')} 파일은 올리지 못했어요. 아래 첨부에서 다시 올려 주세요.`:'요청을 올렸어요. 슬랙에도 곧 알림이 가요.';
@@ -383,6 +505,8 @@ function mountTab({document,client,onMessage=()=>{},now=()=>Date.now(),confirm=m
    if(act==='new')return openNew();
    if(act==='refresh')return reload();
    if(act==='close-detail'){if(!state.busy)closeDetail();return;}
+   if(act==='fill-orders')return fillOrders();
+   if(act==='copy-flex')return copyFlex();
    if(act==='close-form'){if(!state.busy)closeForm();return;}
    if(act==='pending-cancel'){state.pending=null;state.detailError='';drawDetail();return;}
    if(act==='edit-summary')return openEdit();
@@ -395,7 +519,11 @@ function mountTab({document,client,onMessage=()=>{},now=()=>Date.now(),confirm=m
   if((el=at('[data-comment-del]')))return deleteComment(el.dataset.commentDel);
   if((el=at('[data-open]')))return openDetail(el.dataset.open);
  }
- function onChange(e){if(e.target?.dataset?.act==='file')return uploadFile(e.target);}
+ function onChange(e){
+  if(e.target?.dataset?.act==='file')return uploadFile(e.target);
+  const n=String(e.target?.name||'');
+  if(n==='type_code'||['d.tax_kind','d.issue_kind','d.action','d.seal_method','d.sub_kind'].includes(n)||n==='due_date')return redrawForm();
+ }
  function onInput(e){
   if(e.target?.id==='sp-search'){state.q=e.target.value;drawList();return;}
   if(e.target?.id==='sp-comment-body')state.commentDraft=e.target.value;
@@ -447,5 +575,5 @@ function mountTab({document,client,onMessage=()=>{},now=()=>Date.now(),confirm=m
  return {show,hide,reload,openRequest,state,changeStatus:chooseStatus,openDetail};
 }
 
-return {createApi,renderTabs,renderList,renderDetail,renderForm,mountTab};
+return {createApi,renderTabs,renderList,renderDetail,renderForm,readDraft,mountTab};
 });

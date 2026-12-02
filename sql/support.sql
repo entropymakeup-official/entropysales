@@ -13,7 +13,7 @@ create table if not exists public.support_handlers (
 
 create table if not exists public.support_requests (
  id uuid primary key default gen_random_uuid(),
- type_code text not null check (type_code in ('tax_invoice','purchase_confirm','certificate','business_doc','etc')),
+ type_code text not null check (type_code in ('tax_invoice','purchase_confirm','certificate','business_doc','seal','payment','card','banking','deposit_check','account','etc')),
  title_text text not null check (length(btrim(title_text)) between 1 and 80),
  requester_email text not null,
  counterparty_text text not null check (length(btrim(counterparty_text)) between 1 and 120),
@@ -30,10 +30,24 @@ create table if not exists public.support_requests (
  slack_state_code text not null default 'pending' check (slack_state_code in ('pending','sent','failed','none')),
  created_at timestamptz not null default now(),
  updated_at timestamptz not null default now(),
- updated_by_text text not null default ''
+ updated_by_text text not null default '',
+ flex_url text not null default '' check (length(flex_url) <= 500 and (flex_url = '' or flex_url ~ '^https://flex\.team/')),
+ summary_text text not null default '' check (length(summary_text) <= 200)
 );
 create index if not exists support_requests_status_idx on public.support_requests(status_code, due_date);
 create index if not exists support_requests_requester_idx on public.support_requests(requester_email);
+
+-- 이미 설치된 DB: 새 칸·종류·이력 종류를 더한다(다시 실행해도 안전).
+alter table public.support_requests add column if not exists flex_url text not null default '';
+alter table public.support_requests add column if not exists summary_text text not null default '';
+alter table public.support_requests drop constraint if exists support_requests_type_code_check;
+alter table public.support_requests add constraint support_requests_type_code_check
+ check (type_code in ('tax_invoice','purchase_confirm','certificate','business_doc','seal','payment','card','banking','deposit_check','account','etc'));
+alter table public.support_requests drop constraint if exists support_requests_flex_url_check;
+alter table public.support_requests add constraint support_requests_flex_url_check
+ check (length(flex_url) <= 500 and (flex_url = '' or flex_url ~ '^https://flex\.team/'));
+alter table public.support_requests drop constraint if exists support_requests_summary_text_check;
+alter table public.support_requests add constraint support_requests_summary_text_check check (length(summary_text) <= 200);
 
 create table if not exists public.support_request_files (
  id uuid primary key default gen_random_uuid(),
@@ -59,13 +73,31 @@ create index if not exists support_request_comments_req_idx on public.support_re
 create table if not exists public.support_request_history (
  id bigint generated always as identity primary key,
  request_id uuid not null references public.support_requests(id) on delete cascade,
- field_code text not null check (field_code in ('created','status','due_date','result','invoice')),
+ field_code text not null check (field_code in ('created','status','due_date','result','invoice','details','flex')),
  from_text text not null default '',
  to_text text not null default '',
  changed_by_text text not null default '',
  changed_at timestamptz not null default now()
 );
 create index if not exists support_request_history_req_idx on public.support_request_history(request_id, changed_at);
+alter table public.support_request_history drop constraint if exists support_request_history_field_code_check;
+alter table public.support_request_history add constraint support_request_history_field_code_check
+ check (field_code in ('created','status','due_date','result','invoice','details','flex'));
+
+-- 종류별 상세(비공개: 요청자·담당자만). 키·값 검사는 화면(support-model.js FIELDS)이 한다.
+create table if not exists public.support_request_details (
+ request_id uuid primary key references public.support_requests(id) on delete cascade,
+ details jsonb not null default '{}'::jsonb,
+ updated_at timestamptz not null default now(),
+ updated_by_text text not null default ''
+);
+
+-- 종류별로 새 요청 때 함께 멘션할 사람(예: 날인·지출·결제카드 → 대표). 실제 값은 운영 SQL로만 넣는다.
+create table if not exists public.support_type_watchers (
+ type_code text not null,
+ email text not null check (email ~ '^[a-z0-9._%+-]+@entropymakeup\.com$'),
+ primary key (type_code, email)
+);
 
 create table if not exists public.support_slack_outbox (
  id bigint generated always as identity primary key,
@@ -104,6 +136,11 @@ language sql immutable set search_path='' as $$
   ('done','in_progress'));
 $$;
 
+create or replace function approval_private.support_needs_flex(p_type text) returns boolean
+language sql immutable set search_path='' as $$ select p_type in ('tax_invoice','purchase_confirm','seal','payment'); $$;
+create or replace function approval_private.support_needs_result_file(p_type text) returns boolean
+language sql immutable set search_path='' as $$ select p_type in ('tax_invoice','purchase_confirm','certificate','business_doc','seal','payment'); $$;
+
 -- 등록·수정 규칙. auth.uid()가 없으면(SQL 편집기·예약 작업) 시스템으로 보고 권한 검사를 건너뛰지만 상태 규칙은 지킨다.
 create or replace function approval_private.support_requests_stamp() returns trigger
 language plpgsql security definer set search_path='' as $$
@@ -114,6 +151,7 @@ declare
  summary_changed boolean; result_changed boolean; status_changed boolean;
 begin
  new.title_text := btrim(new.title_text);
+ new.flex_url := btrim(coalesce(new.flex_url,'')); new.summary_text := btrim(coalesce(new.summary_text,''));
  new.counterparty_text := btrim(new.counterparty_text);
  new.amount_text := btrim(new.amount_text);
  new.note_text := btrim(new.note_text);
@@ -131,6 +169,7 @@ begin
   end if;
   new.status_code := 'requested'; new.status_note_text := ''; new.result_text := ''; new.done_at := null;
   new.slack_ts := null; new.slack_state_code := 'pending'; new.created_at := now();
+  if approval_private.support_needs_flex(new.type_code) and new.flex_url = '' then raise exception 'SUPPORT_FLEX_REQUIRED'; end if;
   return new;
  end if;
 
@@ -139,8 +178,8 @@ begin
  if pg_trigger_depth() > 1 then return new; end if;
  if not is_system then new.slack_ts := old.slack_ts; new.slack_state_code := old.slack_state_code; end if;
  if new.status_code is distinct from old.status_code and new.status_note_text = old.status_note_text then new.status_note_text := ''; end if;
- summary_changed := (new.type_code,new.title_text,new.counterparty_text,new.due_date,new.amount_text,new.issue_date,new.note_text,new.invoice_id)
-  is distinct from (old.type_code,old.title_text,old.counterparty_text,old.due_date,old.amount_text,old.issue_date,old.note_text,old.invoice_id);
+ summary_changed := (new.type_code,new.title_text,new.counterparty_text,new.due_date,new.amount_text,new.issue_date,new.note_text,new.invoice_id,new.flex_url,new.summary_text)
+  is distinct from (old.type_code,old.title_text,old.counterparty_text,old.due_date,old.amount_text,old.issue_date,old.note_text,old.invoice_id,old.flex_url,old.summary_text);
  result_changed := new.result_text is distinct from old.result_text;
  status_changed := new.status_code is distinct from old.status_code;
 
@@ -154,14 +193,21 @@ begin
   end if;
  end if;
  if old.status_code = 'done' and summary_changed then raise exception 'SUPPORT_CLOSED'; end if;
+ if new.type_code is distinct from old.type_code and approval_private.support_needs_flex(new.type_code) and new.flex_url = '' then
+  raise exception 'SUPPORT_FLEX_REQUIRED';
+ end if;
  if status_changed then
   if not approval_private.support_transition_ok(old.status_code, new.status_code) then raise exception 'SUPPORT_BAD_TRANSITION'; end if;
   if (new.status_code = 'on_hold' or (old.status_code = 'done' and new.status_code = 'in_progress')) and new.status_note_text = '' then
    raise exception 'SUPPORT_NOTE_REQUIRED';
   end if;
   if new.status_code = 'done' then
-   if not exists(select 1 from public.support_request_files f where f.request_id=new.id and f.kind_code='result') then
-    raise exception 'SUPPORT_RESULT_FILE_REQUIRED';
+   if approval_private.support_needs_result_file(new.type_code) then
+    if not exists(select 1 from public.support_request_files f where f.request_id=new.id and f.kind_code='result') then
+     raise exception 'SUPPORT_RESULT_FILE_REQUIRED';
+    end if;
+   elsif new.result_text = '' then
+    raise exception 'SUPPORT_RESULT_TEXT_REQUIRED';
    end if;
    new.done_at := now();
   else
@@ -195,11 +241,15 @@ begin
   if new.invoice_id is distinct from old.invoice_id then
    insert into public.support_request_history(request_id,field_code,from_text,to_text,changed_by_text) values (new.id,'invoice',coalesce(old.invoice_id::text,''),coalesce(new.invoice_id::text,''),actor);
   end if;
+  if new.flex_url is distinct from old.flex_url then
+   insert into public.support_request_history(request_id,field_code,from_text,to_text,changed_by_text) values (new.id,'flex',old.flex_url,new.flex_url,actor);
+  end if;
  end if;
  if ev is not null then
   insert into public.support_slack_outbox(request_id,event_code,payload) values (new.id, ev, jsonb_build_object(
    'title_text',new.title_text,'type_code',new.type_code,'counterparty_text',new.counterparty_text,'due_date',new.due_date,
-   'requester_email',new.requester_email,'status_note_text',new.status_note_text,'result_text',new.result_text,'actor',actor));
+   'requester_email',new.requester_email,'status_note_text',new.status_note_text,'result_text',new.result_text,'actor',actor,
+   'summary_text',new.summary_text,'flex_url',new.flex_url));
  end if;
  return null;
 end $$;
@@ -236,7 +286,8 @@ create or replace function approval_private.support_files_guard() returns trigge
 language plpgsql security definer set search_path='' as $$
 begin
  if pg_trigger_depth() > 1 then return old; end if;
- if old.kind_code = 'result' and exists(select 1 from public.support_requests r where r.id=old.request_id and r.status_code='done')
+ if old.kind_code = 'result' and exists(select 1 from public.support_requests r where r.id=old.request_id and r.status_code='done'
+      and approval_private.support_needs_result_file(r.type_code))
     and (select count(*) from public.support_request_files f where f.request_id=old.request_id and f.kind_code='result') <= 1 then
   raise exception 'SUPPORT_RESULT_FILE_REQUIRED';
  end if;
@@ -256,8 +307,53 @@ end $$;
 drop trigger if exists support_comments_stamp on public.support_request_comments;
 create trigger support_comments_stamp before insert on public.support_request_comments for each row execute function approval_private.support_comments_stamp();
 
+-- 상세: 객체·크기 검사, 수정자 기록, 이력은 값 없이 "상세 수정"만(이력은 전사 공개).
+create or replace function approval_private.support_details_stamp() returns trigger
+language plpgsql security definer set search_path='' as $$
+declare actor text := coalesce((select approval_private.current_email()), 'system'); st text;
+begin
+ if jsonb_typeof(new.details) is distinct from 'object' or octet_length(new.details::text) > 16384 then
+  raise exception 'SUPPORT_DETAILS_INVALID';
+ end if;
+ select status_code into st from public.support_requests where id=new.request_id;
+ if st in ('done','canceled') and (select auth.uid()) is not null then raise exception 'SUPPORT_CLOSED'; end if;
+ new.updated_at := now();
+ new.updated_by_text := actor;
+ if tg_op = 'UPDATE' then
+  new.request_id := old.request_id;
+  if new.details is distinct from old.details then
+   insert into public.support_request_history(request_id,field_code,to_text,changed_by_text) values (new.request_id,'details','상세 수정',actor);
+  end if;
+ end if;
+ return new;
+end $$;
+drop trigger if exists support_details_stamp on public.support_request_details;
+create trigger support_details_stamp before insert or update on public.support_request_details for each row execute function approval_private.support_details_stamp();
+
+-- 요청과 상세를 한 트랜잭션에. 호출자 권한(RLS)으로 실행한다.
+create or replace function public.support_create_request(p_request jsonb, p_details jsonb) returns public.support_requests
+language plpgsql security invoker set search_path='' as $$
+declare r public.support_requests;
+begin
+ if jsonb_typeof(p_details) is distinct from 'object' or octet_length(p_details::text) > 16384 then
+  raise exception 'SUPPORT_DETAILS_INVALID';
+ end if;
+ insert into public.support_requests(type_code,title_text,counterparty_text,due_date,amount_text,issue_date,note_text,invoice_id,flex_url,summary_text)
+ values (p_request->>'type_code', coalesce(p_request->>'title_text',''), coalesce(p_request->>'counterparty_text',''),
+  nullif(p_request->>'due_date','')::date, coalesce(p_request->>'amount_text',''), nullif(p_request->>'issue_date','')::date,
+  coalesce(p_request->>'note_text',''), nullif(p_request->>'invoice_id','')::uuid, coalesce(p_request->>'flex_url',''), coalesce(p_request->>'summary_text',''))
+ returning * into r;
+ insert into public.support_request_details(request_id,details) values (r.id,p_details);
+ return r;
+end $$;
+
 revoke all on function approval_private.support_is_handler(),approval_private.support_can_see_files(uuid) from public,anon;
 grant execute on function approval_private.support_is_handler(),approval_private.support_can_see_files(uuid) to authenticated;
+revoke all on function approval_private.support_details_stamp() from public,anon,authenticated;
+revoke all on function approval_private.support_needs_flex(text),approval_private.support_needs_result_file(text) from public,anon;
+grant execute on function approval_private.support_needs_flex(text),approval_private.support_needs_result_file(text) to authenticated;
+revoke all on function public.support_create_request(jsonb,jsonb) from public,anon;
+grant execute on function public.support_create_request(jsonb,jsonb) to authenticated;
 revoke all on function approval_private.support_requests_stamp(),approval_private.support_requests_log(),approval_private.support_files_stamp(),
  approval_private.support_files_guard(),approval_private.support_comments_stamp() from public,anon,authenticated;
 
@@ -267,6 +363,11 @@ alter table public.support_request_files enable row level security;
 alter table public.support_request_comments enable row level security;
 alter table public.support_request_history enable row level security;
 alter table public.support_slack_outbox enable row level security;
+alter table public.support_request_details enable row level security;
+alter table public.support_type_watchers enable row level security;
+revoke all on public.support_request_details,public.support_type_watchers from public,anon,authenticated;
+grant select,insert,update on public.support_request_details to authenticated;
+grant select on public.support_type_watchers to authenticated;
 
 revoke all on public.support_handlers,public.support_requests,public.support_request_files,
  public.support_request_comments,public.support_request_history,public.support_slack_outbox from public,anon,authenticated;
@@ -300,4 +401,20 @@ create policy support_comments_delete on public.support_request_comments for del
  using ((select approval_private.is_company_member()) and author_email=(select approval_private.current_email()) and created_at > now() - interval '24 hours');
 drop policy if exists support_history_read on public.support_request_history;
 create policy support_history_read on public.support_request_history for select to authenticated using ((select approval_private.is_company_member()));
+drop policy if exists support_details_read on public.support_request_details;
+create policy support_details_read on public.support_request_details for select to authenticated using ((select approval_private.support_can_see_files(request_id)));
+-- 넣기·고치기: 담당자는 완료·취소 전, 요청자는 "요청" 상태일 때만
+drop policy if exists support_details_insert on public.support_request_details;
+create policy support_details_insert on public.support_request_details for insert to authenticated with check (exists(
+ select 1 from public.support_requests q where q.id=request_id and (select approval_private.is_company_member()) and (
+  ((select approval_private.support_is_handler()) and q.status_code not in ('done','canceled'))
+  or (q.requester_email=(select approval_private.current_email()) and q.status_code='requested'))));
+drop policy if exists support_details_update on public.support_request_details;
+create policy support_details_update on public.support_request_details for update to authenticated
+ using (exists(select 1 from public.support_requests q where q.id=request_id and (select approval_private.is_company_member()) and (
+  ((select approval_private.support_is_handler()) and q.status_code not in ('done','canceled'))
+  or (q.requester_email=(select approval_private.current_email()) and q.status_code='requested'))))
+ with check ((select approval_private.support_can_see_files(request_id)));
+drop policy if exists support_watchers_read on public.support_type_watchers;
+create policy support_watchers_read on public.support_type_watchers for select to authenticated using ((select approval_private.is_company_member()));
 commit;

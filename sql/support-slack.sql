@@ -15,21 +15,34 @@ $$;
 create or replace function approval_private.support_slack_text(p_request uuid, p_event text, p_payload jsonb) returns text
 language plpgsql stable security definer set search_path='' as $$
 declare
- v_type text := case p_payload->>'type_code' when 'tax_invoice' then '세금계산서 발행' when 'purchase_confirm' then '구매확인서'
-  when 'certificate' then '수출·은행 증명서' when 'business_doc' then '사업자 서류' else '기타' end;
+ v_code text := p_payload->>'type_code';
+ v_type text := case v_code when 'tax_invoice' then '세금계산서' when 'purchase_confirm' then '구매확인서'
+  when 'certificate' then '증명서·회사 서류' when 'business_doc' then '사업자 서류' when 'seal' then '계약서·위임장 날인'
+  when 'payment' then '지출·대금 지급' when 'card' then '결제카드·구독' when 'banking' then '계좌·해외송금·외담대'
+  when 'deposit_check' then '입금·정산 확인' when 'account' then '계정·도메인·권한' else '기타' end;
  v_due text := coalesce(to_char((p_payload->>'due_date')::date,'FMMM/FMDD'),'미정');
  v_title text := approval_private.logistics_slack_escape(p_payload->>'title_text');
  v_cp text := approval_private.logistics_slack_escape(p_payload->>'counterparty_text');
+ v_sum text := approval_private.logistics_slack_escape(coalesce(p_payload->>'summary_text',''));
+ v_flex text := coalesce(p_payload->>'flex_url','');
  v_req text := approval_private.support_slack_who(p_payload->>'requester_email');
  v_link text := '<https://entropymakeup-official.github.io/entropysales/support.html?id='||p_request::text||'|요청 상세 보기>';
- v_handlers text;
+ v_handlers text; v_watchers text; v_res text := coalesce(p_payload->>'result_text','');
 begin
  if p_event = 'created' then
   select string_agg(approval_private.support_slack_who(h.email), ' ' order by h.email) into v_handlers from public.support_handlers h where h.is_active and h.mention_on_new;
-  return format(E'*[%s] %s*\n%s · 기한 %s\n요청 %s → %s\n%s', v_type, v_title, v_cp, v_due, v_req, coalesce(v_handlers,'경영지원 담당'), v_link);
+  select string_agg(approval_private.support_slack_who(w.email), ' ' order by w.email) into v_watchers from public.support_type_watchers w
+   where w.type_code=v_code and not exists(select 1 from public.support_handlers h where h.email=w.email and h.is_active and h.mention_on_new);
+  return format(E'*[%s] %s*\n%s · 기한 %s%s%s\n요청 %s → %s\n%s', v_type, v_title, v_cp, v_due,
+   case when v_sum<>'' then E'\n'||v_sum else '' end,
+   case when v_flex ~ '^https://flex\.team/' and v_flex !~ '[<>|[:space:]]' then E'\n<'||v_flex||'|Flex 문서>' else '' end,
+   v_req, concat_ws(' ', coalesce(v_handlers,'경영지원 담당'), v_watchers), v_link);
  elsif p_event = 'done' then
-  return format(E'완료%s · 발급본은 상세에서 확인해 주세요\n%s\n%s',
-   case when coalesce(p_payload->>'result_text','')<>'' then ' · '||approval_private.logistics_slack_escape(p_payload->>'result_text') else '' end, v_req, v_link);
+  if approval_private.support_needs_result_file(v_code) then
+   return format(E'완료%s · 발급본은 상세에서 확인해 주세요\n%s\n%s',
+    case when v_res<>'' then ' · '||approval_private.logistics_slack_escape(v_res) else '' end, v_req, v_link);
+  end if;
+  return format(E'완료 · %s\n%s\n%s', approval_private.logistics_slack_escape(v_res), v_req, v_link);
  elsif p_event = 'on_hold' then
   return format(E'보류: %s\n%s', approval_private.logistics_slack_escape(p_payload->>'status_note_text'), v_req);
  elsif p_event = 'canceled' then
