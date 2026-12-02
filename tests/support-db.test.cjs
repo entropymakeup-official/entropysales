@@ -178,7 +178,7 @@ test('슬랙: 새 요청은 담당자 멘션 새 글, 완료는 스레드 답글
   const c1=(await db.query('select * from net.calls order by id')).rows;
   assert.equal(c1.length,1);
   assert.equal(c1[0].body.channel,'CSUP0001');
-  assert.match(c1[0].body.text,/\[세금계산서 발행\] 데모 &lt;계산서&gt; &amp; 11월/);
+  assert.match(c1[0].body.text,/\[세금계산서\] 데모 &lt;계산서&gt; &amp; 11월/);
   assert.match(c1[0].body.text,/<@UREQ0001> → <@UHND0001>/);
   assert.match(c1[0].body.text,/support\.html\?id=/);
   await db.query('insert into net._http_response(id,status_code,content) values ($1,200,$2)',[c1[0].id,JSON.stringify({ok:true,ts:'111.222'})]);
@@ -284,5 +284,36 @@ test('대기열 payload에 공개 요약과 Flex 링크, Flex 링크 변경은 �
   assert.equal(p.flex_url,'https://flex.team/workflow/demo');
   assert.equal(p.summary_text,'');
   assert.equal((await db.query(`select count(*)::int n from support_request_history where request_id=$1 and field_code='flex'`,[r.id])).rows[0].n,1);
+ }finally{await db.close();}
+});
+
+test('슬랙: 새 종류 이름, 요약·Flex 줄, 종류별 함께 알릴 사람, 글 종류 완료 문구',async()=>{
+ const {db,login,create,setStatus}=await setup({slack:true});
+ try{
+  await db.exec(`insert into vault.decrypted_secrets values ('support_slack_channel','CSUP0001');
+   insert into logistics_people(email,display_name,slack_user_id) values ('boss@entropymakeup.com','가짜 대표','UBOS0001');
+   insert into support_type_watchers values ('seal','boss@entropymakeup.com');`);
+  await login(1);
+  const s=(await db.query(`select * from support_create_request($1::jsonb,'{}'::jsonb)`,[JSON.stringify({type_code:'seal',title_text:'데모 계약 날인',counterparty_text:'데모사',flex_url:'https://flex.team/w/7',summary_text:'데모 계약서 · 전자서명'})])).rows[0];
+  const c=await create({type:'card',flex:''});
+  await db.exec('reset role');
+  await db.query('select approval_private.support_slack_flush()');
+  const texts=(await db.query(`select body->>'text' t from net.calls order by id`)).rows.map(r=>r.t);
+  const seal=texts.find(t=>t.includes('데모 계약 날인'));
+  assert.match(seal,/^\*\[계약서·위임장 날인\]/);
+  assert.match(seal,/데모 계약서 · 전자서명/);
+  assert.match(seal,/<https:\/\/flex\.team\/w\/7\|Flex 문서>/);
+  assert.match(seal,/<@UHND0001> <@UBOS0001>/);
+  const card=texts.find(t=>t.includes('데모 11월 계산서'));
+  assert.match(card,/^\*\[결제카드·구독\]/);
+  assert.doesNotMatch(card,/UBOS0001/);
+  await db.exec(`insert into net._http_response(id,status_code,content) select id,200,'{"ok":true,"ts":"1.'||id||'"}' from net.calls`);
+  await db.query('select approval_private.support_slack_flush()');
+  await login(3);await setStatus(c.id,'done',`,result_text='등록 완료'`);
+  await db.exec('reset role');
+  await db.query('select approval_private.support_slack_flush()');
+  const last=(await db.query(`select body->>'text' t from net.calls order by id desc limit 1`)).rows[0].t;
+  assert.match(last,/^완료 · 등록 완료/);
+  assert.doesNotMatch(last,/발급본/);
  }finally{await db.close();}
 });
