@@ -99,6 +99,7 @@
     <div class="ni" onclick="go('raw')" id="nav-raw"><i class="ti ti-table"></i>RAW 데이터</div>
     <div class="ns">분석</div>
     <div class="ni" onclick="go('monthly')" id="nav-monthly"><i class="ti ti-chart-bar"></i>월별 현황</div>
+    <div class="ni" onclick="go('usb2c')" id="nav-usb2c"><i class="ti ti-world"></i>미국 B2C</div>
     <!-- Temporarily hidden; preserve functionality. See DEFERRED-MENUS.md. -->
     <div class="ni" hidden style="display:none" onclick="go('forecast')" id="nav-forecast"><i class="ti ti-trending-up"></i>재고 포캐스팅</div>
     <div class="ni" hidden style="display:none" onclick="go('inventory')" id="nav-inventory"><i class="ti ti-building-warehouse"></i>실시간 재고</div>
@@ -447,7 +448,7 @@
       <div style="font-size:11px;color:var(--text3)">.xlsx / .xls / .csv</div>
     </div>
     <input type="file" id="raw-file-input-modal" accept=".xlsx,.xls,.csv" style="display:none" onchange="handleRawUpload(this)"/>
-    <p style="margin-top:12px;font-size:11px;color:var(--text2);line-height:1.6">발주일은 필수입니다. 날짜는 2026-09-11 또는 Excel 날짜 셀로 입력해 주세요. 입금일·출고일은 비워둘 수 있으며, 날짜 셀의 시간은 제외하고 날짜만 저장합니다.</p>
+    <p style="margin-top:12px;font-size:11px;color:var(--text2);line-height:1.6">발주일은 필수입니다. 날짜는 2026-09-11 또는 Excel 날짜 셀로 입력해 주세요. 입금일·출고일은 비워둘 수 있으며, 날짜 셀의 시간은 제외하고 날짜만 저장합니다. 담당자 칸은 선택이며 비우면 거래처 담당자로 저장됩니다. 거래처 담당자와 다른 이름은 발주일 2026-09-01 이전 과거 기록에만 쓸 수 있습니다.</p>
     <div id="raw-upload-errors" role="alert" hidden style="margin-top:14px;padding:12px;border:1px solid var(--red);border-radius:8px;font-size:12px;line-height:1.6"></div>
     <div style="margin-top:16px;text-align:center">
       <span style="font-size:11px;color:var(--text3)">업로드 서식이 없으신가요?</span>
@@ -475,6 +476,7 @@
     </div>
     <div id="raw-preview-warn" style="margin-top:8px;font-size:11px;color:var(--red)"></div>
     <div id="raw-price-warn"></div>
+    <div id="raw-preview-docs"></div>
   </div>
   <div class="mft">
     <button class="btn" onclick="discardRawUpload()">업로드 내역 비우기</button>
@@ -703,14 +705,17 @@
 <script src="logistics-model.js?v=20261123-standalone-1"></script>
 <script src="fassto-forms.js?v=20261123-standalone-1"></script>
 <script src="logistics.js?v=20261127-fassto-api-1"></script>
-<script src="support-model.js?v=20261127-support-1"></script>
-<script src="support.js?v=20261127-support-1"></script>
+<script src="support-model.js?v=20261201-details-1"></script>
+<script src="support.js?v=20261201-details-1"></script>
+<script src="us-b2c-model.js?v=20261202-usb2c-1"></script>
+<script src="us-b2c.js?v=20261202-usb2c-1"></script>
 <link rel="stylesheet" href="product-master.css?v=20260929-2">
 <script src="product-master.js?v=20260929-2"></script>
-  <script src="app.js?v=f98ed7be199b"></script>
+  <script src="app.js?v=90baf461d7f8"></script>
 <script>globalThis.productMaster=ProductMaster.mount({document,client:sb});</script>
 <script>globalThis.teamTasks=TeamTasks.mount({document,sb,onMessage:message=>toast(message),collectorUrl:'https://claude.ai/artifact/2gimm24MrCNiNVf8cFXLss',routineUrl:'team-tasks-routine.txt?v=20261020-team-tasks-14'});</script>
 <script>globalThis.logistics=LogisticsPage.mountTab({document,client:sb,onMessage:m=>toast(m),pageUrl:'logistics.html'});</script>
 <script>globalThis.supportRequests=SupportPage.mountTab({document,client:sb,onMessage:m=>toast(m),pageUrl:'support.html'});</script>
+<script>globalThis.usB2c=UsB2cPage.mountTab({doc:document,client:sb});</script>
 </body>
 </html>

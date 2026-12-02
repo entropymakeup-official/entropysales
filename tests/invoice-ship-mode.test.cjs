@@ -75,7 +75,7 @@ test('invoice Excel upload reads Ship Mode, leaves it blank when absent and reje
 });
 
 test('invoice upload, RAW upload and the invoice form all submit ship_mode on every line',async()=>{
- const h=harness();h.load('confirmUpload','genInvNo','confirmRawUpload','renderRawUploadStatus');
+ const h=harness();h.load('confirmUpload','genInvNo','rawKnownManagers','rawUploadManagerIssue','confirmRawUpload','renderRawUploadStatus');
  Object.assign(h.ctx,{go(){},cancelUpload(){},_showRawPreviewModal(){}});
  h.ctx._uploadData=[{customer:'Demo',invNo:'UP-1',orderDate:'2026-10-01',items:[{name:'Twin',barcode:'T',st:'Paid',qty:1,price:2,shipMode:'Air'},{name:'Twin',barcode:'T',st:'Paid',qty:1,price:2,shipMode:null}]}];
  await h.ctx.confirmUpload();
