@@ -110,7 +110,7 @@ function createApi(client,{uuid,now=()=>Date.now()}={}){
 // ── 순수 렌더링(테스트 대상) ──
 const STATUS_BADGE={requested:'bg-blue',in_progress:'bg-amber',done:'bg-green',on_hold:'bg-coral',canceled:'bg-gray'};
 const TAB_LABELS={todo:'처리할 일',hold:'보류',done:'완료',canceled:'취소',mine:'내 요청'};
-const HISTORY_LABELS={created:'등록',status:'상태',due_date:'기한',result:'결과',invoice:'연결 주문'};
+const HISTORY_LABELS={created:'등록',status:'상태',due_date:'기한',result:'결과',invoice:'연결 주문',details:'상세',flex:'Flex 링크'};
 const EMPTY_TEXT={todo:'처리할 요청이 없어요.',hold:'보류 중인 요청이 없어요.',done:'최근 30일 완료가 없어요.',canceled:'취소된 요청이 없어요.',mine:'내가 올린 요청이 없어요.'};
 const kstTime=v=>{const t=Date.parse(v);return Number.isFinite(t)?new Date(t+KST).toISOString().slice(5,16).replace('T',' ').replace('-','/'):String(v||'');};
 const pendingKey=p=>p?p.kind+':'+(p.to||''):'';
@@ -401,11 +401,11 @@ function mountTab({document,client,onMessage=()=>{},now=()=>Date.now(),confirm=m
    const kind=det.tax_kind||({'과세':'taxable','영세':'zero'}[cust?.tax]||'');
    const taxable=kind==='taxable';
    if(!det.tax_kind&&kind)det.tax_kind=kind;
-   if(taxable){const s=M.splitVat(total);det.supply_amount=s.supply;det.vat_amount=s.vat;}else{det.supply_amount=total;det.vat_amount=0;}
+   if(taxable){const s=M.splitVat(total);det.supply_amount=s.supply;det.vat_amount=s.vat;}else if(kind){det.supply_amount=total;det.vat_amount=0;}
    if(!det.biz_no&&cust?.biz)det.biz_no=cust.biz;
    state.formDraft={...state.formDraft,...d,counterparty_text:d.counterparty_text||invs[0]?.customer||'',details:det};
    repaintForm();
-   formError(taxable?'유상 품목 합계로 채웠어요. 공급가·세액은 합계÷1.1로 나눈 값이라, 거래처 마감내역과 다르면 고치고 금액 근거를 적어 주세요.':'유상 품목 합계로 채웠어요.');
+   formError(!kind?'과세 구분을 알 수 없어 합계만 채웠어요. 과세 구분을 고른 뒤 공급가액·세액을 확인해 주세요.':taxable?'유상 품목 합계로 채웠어요. 공급가·세액은 합계÷1.1로 나눈 값이라, 거래처 마감내역과 다르면 고치고 금액 근거를 적어 주세요.':'유상 품목 합계로 채웠어요.');
   }catch(e){formError(M.errorMessage(e));}
   finally{setBusy(false);}
  }
@@ -425,7 +425,7 @@ function mountTab({document,client,onMessage=()=>{},now=()=>Date.now(),confirm=m
      &&!confirm('비밀번호처럼 보이는 내용이 있어요. 로그인 정보는 적지 말고 보관 위치만 적어 주세요. 그래도 저장할까요?'))return;
   setBusy(true);formError('');
   try{
-   const row=M.toInsertRow(hasDetails?draft:{...draft,summary_text:state.formDraft?.summary_text,details:undefined});
+   const row=M.toInsertRow(hasDetails?draft:{...draft,summary_text:state.formDraft?.summary_text,invoice_id:state.formDraft?.invoice_id,details:undefined});
    await api.update(t.id,t.status_code,row);
    if(hasDetails){
     try{await api.saveDetails(t.id,draft.details);}

@@ -255,7 +255,7 @@ function mountFake({details,detailFails=false,delayDetail=false}){
  const mk=id=>els[id]||(els[id]={id,innerHTML:'',value:'',open:false,showModal(){this.open=true;},close(){this.open=false;},removeAttribute(){},setAttribute(){},
   querySelector:()=>null,querySelectorAll:()=>[]});
  const row={id:'r1',type_code:'seal',title_text:'데모 날인',counterparty_text:'데모거래처',requester_email:'req@entropymakeup.com',status_code:'requested',
-  summary_text:'옛 요약 유지',amount_text:'',issue_date:'',flex_url:'',note_text:'',created_at:'2026-11-25T00:00:00Z'};
+  summary_text:'옛 요약 유지',invoice_id:'inv-demo-1',amount_text:'',issue_date:'',flex_url:'',note_text:'',created_at:'2026-11-25T00:00:00Z'};
  let release;const gate=new Promise(r=>{release=r;});
  const {client,calls}=fakeClient(async q=>{
   if(q.table==='support_requests'&&q.ops[0][0]==='update')return {data:[{...row}],error:null};
@@ -284,6 +284,7 @@ test('수정: 옛 요청(상세 없음)은 상세 칸 없이 열리고, 요약�
  await t.els.content.onsubmit({preventDefault(){},target:formOf({type_code:'seal',title_text:'데모 날인 수정',counterparty_text:'데모거래처'})});
  const upd=t.calls.find(q=>q.table==='support_requests'&&q.ops[0][0]==='update');
  assert.equal(upd.ops[0][1].summary_text,'옛 요약 유지');
+ assert.equal(upd.ops[0][1].invoice_id,'inv-demo-1');
  assert.equal(upd.ops[0][1].title_text,'데모 날인 수정');
  assert.equal(t.calls.some(q=>q.table==='support_request_details'&&q.ops[0][0]==='upsert'),false);
 });
