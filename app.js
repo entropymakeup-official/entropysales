@@ -261,6 +261,8 @@ function closeSidebar(){
   document.querySelector('.sidebar').classList.remove('open');
   document.getElementById('sidebar-overlay').classList.remove('open');
 }
+// 글로벌 B2C 메뉴: 채널마다 한 탭. 화면은 us-b2c.js 하나를 채널을 고정해 쓴다.
+const B2C_PAGES={'b2c-amazon':{channel:'AMAZON',title:'Amazon'},'b2c-tiktok':{channel:'TIKTOK',title:'TikTok Shop'},'b2c-shopify':{channel:'SHOPIFY',title:'Shopify'}};
 function go(page){
   if(page!=='productmaster')globalThis.productMaster?.hide();
   if(page!=='contacts'){globalThis.contactImporter?.close();globalThis.contactRegister?.hide();}
@@ -268,7 +270,7 @@ function go(page){
   if(page!=='tasks')globalThis.teamTasks?.hide();
   if(page!=='logistics')globalThis.logistics?.hide();
   if(page!=='support')globalThis.supportRequests?.hide();
-  if(page!=='usb2c')globalThis.usB2c?.hide();
+  if(!B2C_PAGES[page])globalThis.usB2c?.hide();
   globalThis.invoiceSheetStatus?.show(page);
   if(page==='inventory'){
     globalThis.inventoryHistory?.hide();
@@ -285,7 +287,7 @@ function go(page){
   if(page==='tasks'){document.getElementById('page-title').textContent='업무 목록';globalThis.teamTasks?.show();return;}
   if(page==='logistics'){document.getElementById('page-title').textContent='물류 요청';globalThis.logistics?.show();return;}
   if(page==='support'){document.getElementById('page-title').textContent='경영지원';globalThis.supportRequests?.show();return;}
-  if(page==='usb2c'){document.getElementById('page-title').textContent='미국 B2C';globalThis.usB2c?.show();return;}
+  if(B2C_PAGES[page]){const b=B2C_PAGES[page];document.getElementById('page-title').textContent='글로벌 B2C · '+b.title;globalThis.usB2c?.show(b.channel);return;}
   ({dash:renderDash,upload:renderUpload,invoices:renderInvoices,raw:renderRaw,monthly:renderMonthly,forecast:renderForecast,tax:renderTax,consign:renderConsignPage,customers:renderCustomers,contacts:()=>globalThis.contactRegister?.show(),contracts:renderContracts,docs:renderDocs,products:renderProducts,calendar:renderCalendar,custanalysis:renderCustAnalysis,productanalysis:renderProductAnalysis})[page]?.();
 }
 let _contractCustomer='';
@@ -4653,7 +4655,7 @@ function printCustReport(){
   </div>
 
   <div class="footer">
-    <span>Entropy Makeup 해외영업 관리 시스템</span>
+    <span>Entropy Makeup 브랜드지놈 대시보드</span>
     <span>출력일: ${today()} | 기밀문서 - 외부 유출 금지</span>
   </div>
 
