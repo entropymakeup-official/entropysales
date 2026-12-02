@@ -4636,7 +4636,7 @@ function printCustReport(){
   </div>
 
   <div class="footer">
-    <span>Entropy Makeup 해외영업 관리 시스템</span>
+    <span>Entropy Makeup 브랜드지놈 대시보드</span>
     <span>출력일: ${today()} | 기밀문서 - 외부 유출 금지</span>
   </div>
 
