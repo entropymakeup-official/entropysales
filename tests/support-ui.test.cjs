@@ -248,3 +248,60 @@ test('입력 읽기: 상세 칸·체크·여러 주문·숫자, 비밀번호 확
  assert.equal(d.details.total_amount,1100000);
  assert.equal('files' in d,false);
 });
+
+// ── mountTab: 가짜 DOM으로 수정 창 시험 ──
+function mountFake({details,detailFails=false,delayDetail=false}){
+ const els={};
+ const mk=id=>els[id]||(els[id]={id,innerHTML:'',value:'',open:false,showModal(){this.open=true;},close(){this.open=false;},removeAttribute(){},setAttribute(){},
+  querySelector:()=>null,querySelectorAll:()=>[]});
+ const row={id:'r1',type_code:'seal',title_text:'데모 날인',counterparty_text:'데모거래처',requester_email:'req@entropymakeup.com',status_code:'requested',
+  summary_text:'옛 요약 유지',amount_text:'',issue_date:'',flex_url:'',note_text:'',created_at:'2026-11-25T00:00:00Z'};
+ let release;const gate=new Promise(r=>{release=r;});
+ const {client,calls}=fakeClient(async q=>{
+  if(q.table==='support_requests'&&q.ops[0][0]==='update')return {data:[{...row}],error:null};
+  if(q.table==='support_requests')return {data:[row],error:null};
+  if(q.table==='support_handlers')return {data:[{email:'req@entropymakeup.com',display_name:'담당',is_active:true}],error:null};
+  if(q.table==='support_request_details'){
+   if(delayDetail)await gate;
+   if(detailFails)return {data:null,error:{message:'boom'}};
+   if(q.ops[0][0]==='upsert')return {data:[{}],error:null};
+   return {data:details?[{details}]:[],error:null};}
+  return {data:[],error:null};});
+ client.auth={getSession:async()=>({data:{session:{user:{email:'req@entropymakeup.com'}}},error:null}),onAuthStateChange(){}};
+ const page=P.mountTab({document:{getElementById:mk},client,now:()=>NOW,confirm:()=>true});
+ return {page,els,calls,release};
+}
+const clickAct=(t,act)=>t.els.content.onclick({target:{dataset:{act},closest(sel){return sel==='[data-act]'?this:null;}},preventDefault(){}});
+const formOf=vals=>({dataset:{form:'edit'},querySelectorAll:()=>Object.entries(vals).map(([name,value])=>({name,value,type:'text'}))});
+
+test('수정: 옛 요청(상세 없음)은 상세 칸 없이 열리고, 요약을 지우지 않고 상세도 저장하지 않는다',async()=>{
+ const t=mountFake({details:null});
+ await t.page.show();await t.page.openDetail('r1');
+ clickAct(t,'edit-summary');
+ assert.equal(t.page.state.form.legacy,true);
+ assert.ok(!t.els['sp-form'].innerHTML.includes('name="d.'));
+ assert.ok(t.els['sp-form'].innerHTML.includes('name="title_text"'));
+ await t.els.content.onsubmit({preventDefault(){},target:formOf({type_code:'seal',title_text:'데모 날인 수정',counterparty_text:'데모거래처'})});
+ const upd=t.calls.find(q=>q.table==='support_requests'&&q.ops[0][0]==='update');
+ assert.equal(upd.ops[0][1].summary_text,'옛 요약 유지');
+ assert.equal(upd.ops[0][1].title_text,'데모 날인 수정');
+ assert.equal(t.calls.some(q=>q.table==='support_request_details'&&q.ops[0][0]==='upsert'),false);
+});
+
+test('수정: 상세를 불러오는 중이거나 불러오지 못했으면 열지 않는다',async()=>{
+ const slow=mountFake({details:{reviewed:true},delayDetail:true});
+ await slow.page.show();
+ const opening=slow.page.openDetail('r1');
+ await new Promise(r=>setImmediate(r));
+ clickAct(slow,'edit-summary');
+ assert.equal(slow.page.state.form,null);
+ assert.match(slow.page.state.detailError,/상세를 불러온 뒤에 고칠 수 있어요/);
+ slow.release();await opening;
+ clickAct(slow,'edit-summary');
+ assert.equal(slow.page.state.form.legacy,false);
+ const bad=mountFake({details:null,detailFails:true});
+ await bad.page.show();await bad.page.openDetail('r1');
+ clickAct(bad,'edit-summary');
+ assert.equal(bad.page.state.form,null);
+ assert.match(bad.page.state.detailError,/상세를 불러온 뒤에 고칠 수 있어요/);
+});
