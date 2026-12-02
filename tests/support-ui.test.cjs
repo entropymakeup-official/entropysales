@@ -147,9 +147,56 @@ test('목록·입력 창: 기한 지남 표시, 발급본 수, 새 요청 창 �
  assert.match(list,/class="lg-row late"/);
  assert.match(list,/발급본 1개/);
  assert.match(P.renderList([],{tab:'todo'}),/처리할 요청이 없어요/);
- const form=P.renderForm({},{mode:'create',invoices:[{id:'i1',no:'RE_1',customer:'데모'}]});
- for(const n of ['type_code','due_date','title_text','counterparty_text','amount_text','issue_date','note_text','invoice_id','sp-f-files'])assert.match(form,new RegExp(n));
+ const form=P.renderForm({type_code:'tax_invoice',details:{}},{mode:'create',invoices:[{id:'i1',no:'RE_1',customer:'데모'}]});
+ for(const n of ['type_code','due_date','title_text','counterparty_text','note_text','flex_url','d.invoice_ids','sp-f-files'])assert.match(form,new RegExp(n.replace('.','\.')));
  assert.doesNotMatch(P.renderForm({},{mode:'edit'}),/sp-f-files/);
+});
+
+test('입력 창: 종류별 칸과 조건부 칸, Flex·복사 버튼, 옛 칸은 옛 요청에서만',()=>{
+ const inv=[{id:'i1',no:'DM_1',customer:'데모'}];
+ const blank=P.renderForm({},{mode:'create',invoices:inv});
+ assert.match(blank,/종류를 고르면/);
+ const tax=P.renderForm({type_code:'tax_invoice',details:{tax_kind:'zero',issue_kind:'normal'}},{mode:'create',invoices:inv});
+ for(const k of ['d.issue_kind','d.tax_kind','d.written_date','d.supply_amount','d.pc_no','d.pc_pending','flex_url'])assert.match(tax,new RegExp(`name="${k.replace('.','\.')}"`));
+ assert.doesNotMatch(tax,/name="d\.orig_approval_no"/);
+ assert.match(tax,/data-act="fill-orders"/);
+ assert.match(tax,/data-act="copy-flex"/);
+ assert.match(tax,/<select[^>]*name="d\.invoice_ids"[^>]*multiple/);
+ assert.match(tax,/Flex 문서 링크 <small>필수/);
+ assert.doesNotMatch(tax,/name="amount_text"/);
+ const amend=P.renderForm({type_code:'tax_invoice',details:{issue_kind:'amend'}},{mode:'create',invoices:inv});
+ assert.match(amend,/name="d\.orig_approval_no"/);
+ const card=P.renderForm({type_code:'card',details:{}},{mode:'create',invoices:inv});
+ assert.match(card,/name="d\.accounts"/);
+ assert.match(card,/Flex 문서 링크 <small>선택/);
+ assert.match(card,/로그인 정보는 적지 말고/);
+ const legacy=P.renderForm({type_code:'business_doc',amount_text:'1원'},{mode:'edit',invoices:inv,legacy:true});
+ assert.match(legacy,/name="amount_text"/);
+ assert.match(legacy,/사업자 서류/);
+ const esc=P.renderForm({type_code:'card',details:{service:'<b>x</b>'}},{mode:'create',invoices:inv});
+ assert.match(esc,/&lt;b&gt;x&lt;\/b&gt;/);
+});
+
+test('상세 화면: 상세는 요청자·담당자만, 옛 요청은 상세 없음, Flex 미기록·처리 결과 안내',()=>{
+ const common={nowMs:NOW,files:[],people:[],handlers:[{email:'h@entropymakeup.com',display_name:'가짜 경영지원'}],invoices:[]};
+ const r={...base,type_code:'tax_invoice',flex_url:'',summary_text:'정발행 · 과세 · 작성 11/30'};
+ const other=P.renderDetail(r,{...common,email:'other@entropymakeup.com',isHandler:false,details:null});
+ assert.match(other,/상세는 요청자와 경영지원 담당자만/);
+ assert.match(other,/정발행 · 과세/);
+ assert.match(other,/Flex 미기록/);
+ const owner=P.renderDetail({...r,status_code:'requested'},{...common,email:'req@entropymakeup.com',isHandler:false,details:{biz_no:'000-00-00000',tax_kind:'taxable'}});
+ assert.match(owner,/000-00-00000/);
+ assert.match(owner,/과세/);
+ const legacy=P.renderDetail(r,{...common,email:'h@entropymakeup.com',isHandler:true,details:null});
+ assert.match(legacy,/상세 없음\(이전 요청\)/);
+ const card=P.renderDetail({...base,type_code:'card',flex_url:''},{...common,email:'h@entropymakeup.com',isHandler:true,details:{}});
+ assert.doesNotMatch(card,/Flex 미기록/);
+ assert.match(card,/처리 결과를 적으면 완료/);
+ const linked=P.renderDetail({...r,flex_url:'https://flex.team/w/1'},{...common,email:'h@entropymakeup.com',isHandler:true,details:{}});
+ assert.match(linked,/href="https:\/\/flex\.team\/w\/1"/);
+ assert.match(linked,/rel="noopener noreferrer"/);
+ const list=P.renderList([r],{nowMs:NOW,files:[],people:[],handlers:[],tab:'todo'});
+ assert.match(list,/Flex 미기록/);
 });
 
 test('단독 페이지: title을 주면 그 제목으로 연다',async()=>{
