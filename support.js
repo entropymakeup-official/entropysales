@@ -33,15 +33,27 @@ function createApi(client,{uuid,now=()=>Date.now()}={}){
    return {requests,files,handlers:(handlers||[]).filter(h=>h.is_active),people:people||[],invoices:invoices||[]};
   },
   async loadDetail(id){
-   const [comments,history]=await Promise.all([
+   const [comments,history,details]=await Promise.all([
     need(client.from('support_request_comments').select('*').eq('request_id',id).order('created_at')),
-    need(client.from('support_request_history').select('*').eq('request_id',id).order('changed_at'))]);
-   return {comments:comments||[],history:history||[]};
+    need(client.from('support_request_history').select('*').eq('request_id',id).order('changed_at')),
+    need(client.from('support_request_details').select('details').eq('request_id',id).limit(1))]);
+   return {comments:comments||[],history:history||[],details:(details&&details[0]?.details)||null};
   },
-  async create(draft){
-   const errors=M.validateDraft(draft);if(errors.length)throw new Error(errors.join(' '));
-   const row=await need(client.from(T).insert(M.toInsertRow(draft)).select().single());
-   if(!row?.id)throw new Error('UNCONFIRMED');return row;
+  async create(draft,{nowMs=now(),fileCount=0}={}){
+   const errors=M.validateDraft(draft,{create:true,nowMs,fileCount});if(errors.length)throw new Error(errors.join(' '));
+   const row=await need(client.rpc('support_create_request',{p_request:M.toInsertRow({...draft,amount_text:''}),p_details:draft.details||{}}));
+   const r=Array.isArray(row)?row[0]:row;
+   if(!r?.id)throw new Error('UNCONFIRMED');return r;
+  },
+  async saveDetails(id,details){
+   await need(client.from('support_request_details').upsert({request_id:id,details},{onConflict:'request_id'}).select());
+  },
+  async loadOrderInfo(invoiceIds,customerNames=[]){
+   const ids=[...new Set(invoiceIds||[])].filter(Boolean),names=[...new Set(customerNames||[])].filter(Boolean);
+   const [items,customers]=await Promise.all([
+    ids.length?need(client.from('invoice_items').select('invoice_id,sales_type,qty,price,amount_override').in('invoice_id',ids)):[],
+    names.length?need(client.from('customers').select('name,biz,tax').in('name',names)):[]]);
+   return {items:items||[],customers:customers||[]};
   },
   async update(id,fromStatus,patch){
    const rows=await need(client.from(T).update(patch).eq('id',id).eq('status_code',fromStatus).select());

@@ -16,7 +16,8 @@ function fakeClient(handler){
   upload:async(p)=>{calls.push({table:'storage:'+bucket,ops:[['upload',p]]});return handler({table:'storage:'+bucket,ops:[['upload',p]]});},
   remove:async ps=>{calls.push({table:'storage:'+bucket,ops:[['remove',ps]]});return handler({table:'storage:'+bucket,ops:[['remove',ps]]});},
   createSignedUrl:async(p,s)=>handler({table:'storage:'+bucket,ops:[['sign',p,s]]})})};
- return {client:{from:builder,storage},calls};
+ const rpc=(name,args)=>{const q={table:'rpc:'+name,ops:[['rpc',args]]};calls.push(q);return Promise.resolve(handler(q));};
+ return {client:{from:builder,storage,rpc},calls};
 }
 const draft={type_code:'tax_invoice',title_text:'데모 11월 계산서',counterparty_text:'데모거래처',due_date:'2026-11-30',amount_text:' 1,000,000원 ',issue_date:'',note_text:''};
 const base={id:'r1',type_code:'tax_invoice',title_text:'데모 <계산서>',counterparty_text:'데모거래처',requester_email:'req@entropymakeup.com',status_code:'in_progress',due_date:'2026-11-26',created_at:'2026-11-25T00:00:00Z'};
@@ -100,11 +101,11 @@ test('모델: 전환·완료 조건·요청자 파일 종류·입력 검증',()=
 });
 
 test('데이터 계층: 등록 검증, 이전 상태 조건 수정, 첨부 경로·롤백, 지울 때는 행 먼저',async()=>{
- const {client,calls}=fakeClient(q=>q.table==='support_requests'?{data:{id:'r1'},error:null}:{data:null,error:null});
+ const {client,calls}=fakeClient(q=>q.table==='rpc:support_create_request'||q.table==='support_requests'?{data:{id:'r1'},error:null}:{data:null,error:null});
  const api=P.createApi(client,{uuid:()=>'u1'});
  await assert.rejects(()=>api.create({...draft,title_text:''}),/제목을/);
  assert.equal(calls.length,0);
- assert.equal((await api.create(draft)).id,'r1');
+ assert.equal((await api.create({...draft,type_code:'card',details:{service:'데모',action:'register',accounts:'데모 계정',urgent_reason:'데모 마감'}},{nowMs:NOW})).id,'r1');
  const stale=fakeClient(()=>({data:[],error:null}));
  await assert.rejects(()=>P.createApi(stale.client).update('r1','requested',{status_code:'in_progress'}),/STALE/);
  assert.deepEqual(stale.calls[0].ops.filter(o=>o[0]==='eq'),[['eq','id','r1'],['eq','status_code','requested']]);
@@ -159,4 +160,31 @@ test('단독 페이지: title을 주면 그 제목으로 연다',async()=>{
  await S.boot({document,client,mountTab:()=>({show:async()=>{shown++;},openRequest:async()=>{}}),location:{search:'',pathname:'/support.html',hash:'',href:''},history:{replaceState(){}},title:'경영지원'});
  assert.equal(el('page-title').textContent,'경영지원');
  assert.equal(shown,1);
+});
+
+test('데이터 계층: 함수로 만들기, 상세 읽기·저장, 주문 금액 읽기',async()=>{
+ const NOWMS=Date.UTC(2026,11,1,1);
+ const d={type_code:'certificate',title_text:'사업자등록증',counterparty_text:'데모은행',due_date:'2026-12-20',flex_url:'',details:{doc_kind:'biz_reg',language:'ko',original:'copy',purpose:'계좌 개설'}};
+ const {client,calls}=fakeClient(q=>q.table==='rpc:support_create_request'?{data:{id:'r9'},error:null}
+  :q.table==='support_request_details'?{data:[{details:{doc_kind:'biz_reg'}}],error:null}:{data:[],error:null});
+ const api=P.createApi(client);
+ assert.equal((await api.create(d,{nowMs:NOWMS})).id,'r9');
+ const args=calls[0].ops[0][1];
+ assert.equal(args.p_request.summary_text,'사업자등록증 · 국문');
+ assert.equal(args.p_request.amount_text,'');
+ assert.deepEqual(args.p_details,d.details);
+ await assert.rejects(()=>api.create({...d,details:{}},{nowMs:NOWMS}),/서류 종류/);
+ const det=await api.loadDetail('r9');
+ assert.deepEqual(det.details,{doc_kind:'biz_reg'});
+ await api.saveDetails('r9',{doc_kind:'sme_cert'});
+ const up=calls.find(c=>c.table==='support_request_details'&&c.ops[0][0]==='upsert');
+ assert.deepEqual(up.ops[0][1],{request_id:'r9',details:{doc_kind:'sme_cert'}});
+ assert.deepEqual(up.ops[0][2],{onConflict:'request_id'});
+ const none=fakeClient(()=>({data:[],error:null}));
+ assert.equal((await P.createApi(none.client).loadDetail('r1')).details,null);
+ const info=fakeClient(q=>q.table==='invoice_items'?{data:[{invoice_id:'i1',sales_type:'Paid',qty:1,price:10}],error:null}:q.table==='customers'?{data:[{name:'데모',biz:'000-00-00000',tax:'영세'}],error:null}:{data:[],error:null});
+ const oi=await P.createApi(info.client).loadOrderInfo(['i1'],['데모']);
+ assert.equal(oi.items.length,1);
+ assert.equal(oi.customers[0].biz,'000-00-00000');
+ assert.deepEqual(info.calls.find(c=>c.table==='invoice_items').ops.find(o=>o[0]==='in'),['in','invoice_id',['i1']]);
 });
