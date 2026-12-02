@@ -99,6 +99,7 @@
     <div class="ni" onclick="go('raw')" id="nav-raw"><i class="ti ti-table"></i>RAW 데이터</div>
     <div class="ns">분석</div>
     <div class="ni" onclick="go('monthly')" id="nav-monthly"><i class="ti ti-chart-bar"></i>월별 현황</div>
+    <div class="ni" onclick="go('usb2c')" id="nav-usb2c"><i class="ti ti-world"></i>미국 B2C</div>
     <!-- Temporarily hidden; preserve functionality. See DEFERRED-MENUS.md. -->
     <div class="ni" hidden style="display:none" onclick="go('forecast')" id="nav-forecast"><i class="ti ti-trending-up"></i>재고 포캐스팅</div>
     <div class="ni" hidden style="display:none" onclick="go('inventory')" id="nav-inventory"><i class="ti ti-building-warehouse"></i>실시간 재고</div>
@@ -705,12 +706,15 @@
 <script src="logistics.js?v=20261127-fassto-api-1"></script>
 <script src="support-model.js?v=20261201-details-1"></script>
 <script src="support.js?v=20261201-details-1"></script>
+<script src="us-b2c-model.js?v=20261202-usb2c-1"></script>
+<script src="us-b2c.js?v=20261202-usb2c-1"></script>
 <link rel="stylesheet" href="product-master.css?v=20260929-2">
 <script src="product-master.js?v=20260929-2"></script>
-  <script src="app.js?v=9ad40b6b2e3a"></script>
+  <script src="app.js?v=4971e855c024"></script>
 <script>globalThis.productMaster=ProductMaster.mount({document,client:sb});</script>
 <script>globalThis.teamTasks=TeamTasks.mount({document,sb,onMessage:message=>toast(message),collectorUrl:'https://claude.ai/artifact/2gimm24MrCNiNVf8cFXLss',routineUrl:'team-tasks-routine.txt?v=20261020-team-tasks-14'});</script>
 <script>globalThis.logistics=LogisticsPage.mountTab({document,client:sb,onMessage:m=>toast(m),pageUrl:'logistics.html'});</script>
 <script>globalThis.supportRequests=SupportPage.mountTab({document,client:sb,onMessage:m=>toast(m),pageUrl:'support.html'});</script>
+<script>globalThis.usB2c=UsB2cPage.mountTab({doc:document,client:sb});</script>
 </body>
 </html>
