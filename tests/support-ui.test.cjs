@@ -20,6 +20,62 @@ function fakeClient(handler){
 }
 const draft={type_code:'tax_invoice',title_text:'데모 11월 계산서',counterparty_text:'데모거래처',due_date:'2026-11-30',amount_text:' 1,000,000원 ',issue_date:'',note_text:''};
 const base={id:'r1',type_code:'tax_invoice',title_text:'데모 <계산서>',counterparty_text:'데모거래처',requester_email:'req@entropymakeup.com',status_code:'in_progress',due_date:'2026-11-26',created_at:'2026-11-25T00:00:00Z'};
+const taxDetails={issue_kind:'normal',tax_kind:'zero',partner_kind:'existing',sales_kind:'delivery',biz_no:'000-00-00000',written_date:'2026-11-30',
+ supply_amount:1000000,vat_amount:0,total_amount:1000000,pc_pending:true};
+
+test('모델: 종류 목록과 Flex·완료 규칙',()=>{
+ assert.equal(Object.keys(M.TYPES).length,10);
+ assert.equal('business_doc' in M.TYPES,false);
+ assert.equal(M.TYPE_LABELS.business_doc,'사업자 서류');
+ assert.equal(M.needsFlex('tax_invoice',{}),true);
+ assert.equal(M.needsFlex('card',{}),false);
+ assert.equal(M.needsFlex('etc',{sub_kind:'purchase_trip'}),true);
+ assert.equal(M.needsFlex('etc',{sub_kind:'grant'}),false);
+ assert.equal(M.needsResultFile('card'),false);
+ assert.equal(M.checkTransition({isHandler:true,from:'in_progress',to:'done',type:'card',fields:{result_text:''}}).reason,M.errorMessage('SUPPORT_RESULT_TEXT_REQUIRED'));
+ assert.equal(M.checkTransition({isHandler:true,from:'in_progress',to:'done',type:'card',fields:{result_text:'등록함'}}).ok,true);
+ assert.equal(M.checkTransition({isHandler:true,from:'in_progress',to:'done',type:'tax_invoice',resultFiles:0}).ok,false);
+});
+
+test('모델: 새 요청 검사 — Flex, 종류별 필수, 조건부 필수, 급한 이유',()=>{
+ const NOWMS=Date.UTC(2026,11,1,1);
+ const ok={type_code:'tax_invoice',title_text:'데모 11월',counterparty_text:'데모거래처',due_date:'2026-12-10',flex_url:'https://flex.team/w/1',details:taxDetails};
+ assert.deepEqual(M.validateDraft(ok,{create:true,nowMs:NOWMS}),[]);
+ assert.match(M.validateDraft({...ok,flex_url:''},{create:true,nowMs:NOWMS}).join(),/Flex/);
+ assert.match(M.validateDraft({...ok,flex_url:'https://example.com'},{create:true,nowMs:NOWMS}).join(),/flex\.team/);
+ assert.match(M.validateDraft({...ok,details:{...taxDetails,pc_pending:false}},{create:true,nowMs:NOWMS}).join(),/구매확인서 번호/);
+ assert.match(M.validateDraft({...ok,details:{...taxDetails,issue_kind:'amend'}},{create:true,nowMs:NOWMS}).join(),/원본 승인번호/);
+ assert.match(M.validateDraft({...ok,due_date:'2026-12-03'},{create:true,nowMs:NOWMS}).join(),/급한 이유/);
+ assert.deepEqual(M.validateDraft({...ok,due_date:'2026-12-03',details:{...taxDetails,urgent_reason:'거래처 마감'}},{create:true,nowMs:NOWMS}),[]);
+ const seal={type_code:'seal',title_text:'데모 날인',counterparty_text:'데모사',flex_url:'https://flex.team/w/2',
+  details:{doc_name:'데모 계약서',seal_method:'physical',reviewed:true,reviewer:'데모 검토자'}};
+ assert.match(M.validateDraft(seal,{create:true,nowMs:NOWMS,fileCount:0}).join(),/계약서 파일/);
+ assert.deepEqual(M.validateDraft(seal,{create:true,nowMs:NOWMS,fileCount:1}),[]);
+ assert.match(M.validateDraft({...seal,details:{...seal.details,reviewed:false}},{create:true,nowMs:NOWMS,fileCount:1}).join(),/내부 검토/);
+ // 수정(create 아님)은 상세 필수 검사를 하지 않는다(이전 요청 보호)
+ assert.deepEqual(M.validateDraft({type_code:'tax_invoice',title_text:'옛 요청',counterparty_text:'데모'}),[]);
+ for(const t of Object.keys(M.TYPES))for(const f of M.visibleFields(t,{},{}))assert.ok(f.key&&f.label&&f.kind,`${t}.${f.key}`);
+});
+
+test('모델: 공개 요약은 금액·사업자번호를 빼고, 부가세 나누기·주문 합계·Flex 복사 글',()=>{
+ const s=M.summaryFor('tax_invoice',taxDetails);
+ assert.match(s,/정발행 · 영세 · 작성 11\/30/);
+ assert.doesNotMatch(s,/1,000,000|1000000|000-00/);
+ assert.ok(M.summaryFor('payment',{payee:'데모업체',total_amount:5000000}).length<=200);
+ assert.doesNotMatch(M.summaryFor('payment',{payee:'데모업체',total_amount:5000000}),/5,000,000|5000000/);
+ assert.deepEqual(M.splitVat(2200000),{supply:2000000,vat:200000});
+ assert.deepEqual(M.splitVat(657475),{supply:597704,vat:59771});
+ assert.equal(M.paidTotal([{sales_type:'Paid',qty:2,price:100},{sales_type:'Lost',qty:1,price:999},{sales_type:'Paid',qty:1,price:5,amount_override:50}]),250);
+ const copy=M.flexCopyText({...taxDetails,invoice_ids:['i1']},[{id:'i1',no:'DM_1'}]);
+ const order=['작성일자','발행일자','거래처 구분','매출 구분','과세 구분','공급가액','세액','합계','포함 주문'].map(k=>copy.indexOf(k));
+ assert.ok(order.every(i=>i>=0)&&order.every((v,i,a)=>!i||a[i-1]<v),copy);
+ assert.match(copy,/익월 10일까지/);
+ assert.equal(M.passwordHit(['로그인 비번 1234']),true);
+ assert.equal(M.passwordHit(['pw: abc']),true);
+ assert.equal(M.passwordHit(['Password=abc']),true);
+ assert.equal(M.passwordHit(['보관 위치: 1Password 금고']),false);
+});
+
 
 test('모델: 전환·완료 조건·요청자 파일 종류·입력 검증',()=>{
  assert.deepEqual(M.allowedNext({isHandler:true,from:'requested'}),['in_progress','done','on_hold','canceled']);
