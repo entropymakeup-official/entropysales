@@ -4546,7 +4546,7 @@ function printCustReport(){
 </style>
 </head><body>
   <h1>📊 ${cust}</h1>
-  <div class="subtitle">거래처 분석 보고서 &nbsp;|&nbsp; 출력일: ${today()} &nbsp;|&nbsp; Entropy Makeup</div>
+  <div class="subtitle">거래처 분석 보고서 &nbsp;|&nbsp; 출력일: ${today()} &nbsp;|&nbsp; 브랜드지놈</div>
 
   <!-- KPI -->
   <div class="section">
@@ -4655,7 +4655,7 @@ function printCustReport(){
   </div>
 
   <div class="footer">
-    <span>Entropy Makeup 브랜드지놈 대시보드</span>
+    <span>브랜드지놈 대시보드</span>
     <span>출력일: ${today()} | 기밀문서 - 외부 유출 금지</span>
   </div>
 
@@ -4987,7 +4987,7 @@ function printProductSheet(){
   w.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${esc(p.name_kr||'제품 시트')}</title><style>${css}
     body{background:#fff;padding:18px;user-select:text}.card{box-shadow:none;border:0.5px solid #ccd}.kpi{border:0.5px solid #dde}
     @media print{body{padding:0}@page{size:A4;margin:12mm}.print-btn{display:none}}</style></head><body>
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><div style="font-size:11px;color:#667">Entropy Makeup · 제품 상세 시트 · ${today()}</div><button class="btn btn-primary print-btn" onclick="window.print()">인쇄</button></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><div style="font-size:11px;color:#667">브랜드지놈 · 제품 상세 시트 · ${today()}</div><button class="btn btn-primary print-btn" onclick="window.print()">인쇄</button></div>
     ${pdDetailHtml(p,true)}</body></html>`);
   w.document.close();
 }
