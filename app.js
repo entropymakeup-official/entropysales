@@ -2371,6 +2371,24 @@ function rawHistoryPriceReasonPrefix(groups){
   const sign=diff>0?'+':diff<0?'−':'';
   return `[과거 기록 복원 · 엑셀 단가 유지] 발주일 ${RAW_HISTORY_PRICE_CUTOFF} 이전 주문 ${groups.length}건 · 계산가와 다른 단가 ${lines.length}줄 · Paid 차이 ${sign}${Math.abs(diff).toLocaleString('ko-KR')}원(계산가 대비)`;
 }
+// RAW 파일의 담당자 칸: 오타로 새 이름이 생기지 않게 기존 주문·거래처에 쓰인 담당자만 받는다.
+function rawKnownManagers(){
+  return new Set([...(_invoices||[]),...(_customers||[])].map(r=>String(r?.mgr??'').trim()).filter(Boolean));
+}
+// 담당자는 주문 당시 담당으로 남긴다. 거래처 현재 담당자와 다른 이름은 기준일 이전 과거 기록에만 쓴다.
+function rawUploadManagerIssue(mgr,orderDate,customerMgr){
+  if(!mgr)return '';
+  if(!rawKnownManagers().has(mgr))return `담당자 '${mgr}'는 기존 주문·거래처에 없는 이름입니다. 철자를 확인해 주세요.`;
+  if(mgr!==String(customerMgr??'').trim()&&!(orderDate&&orderDate<RAW_HISTORY_PRICE_CUTOFF))return `거래처 담당자와 다른 담당자는 발주일 ${RAW_HISTORY_PRICE_CUTOFF} 이전 과거 기록에만 지정할 수 있습니다.`;
+  return '';
+}
+// 업로드 미리보기의 Drive 증빙 칸. 증빙은 주문 하나에 붙으므로 주문 1건짜리 업로드에서만 받는다.
+function renderRawUploadDocs(groups){
+  const el=document.getElementById('raw-preview-docs');if(!el)return;
+  el.innerHTML=groups.length===1
+    ?newDocsBlock('ru')
+    :`<div style="margin:8px 0;font-size:11px;color:var(--text2)">Drive 증빙은 주문 1건짜리 업로드에서만 함께 보낼 수 있습니다. 여러 주문은 승인 후 인보이스 목록에서 주문별로 연결해 주세요.</div>`;
+}
 
 function handleRawUpload(input){
   if(_savingRawUpload){toast('업로드 저장이 끝날 때까지 기다려 주세요.');return;}
@@ -2394,11 +2412,12 @@ function handleRawUpload(input){
 
       const colMap={};
       const issues=[];
-      const labels={barcode:'바코드',qty:'수량',price:'단가',customer:'거래처',orderDate:'발주일',payDate:'입금일',shipDate:'출고일',product:'제품명',salesType:'유형',shipMode:'운송방식',note:'비고'};
+      const labels={barcode:'바코드',qty:'수량',price:'단가',customer:'거래처',orderDate:'발주일',payDate:'입금일',shipDate:'출고일',product:'제품명',salesType:'유형',shipMode:'운송방식',note:'비고',mgr:'담당자'};
       Object.keys(rows[0]).forEach(k=>{
         const kl=k.toLowerCase().replace(/[\s_\-*\n()]/g,'');
         let field;
         if(isShipModeHeader(kl))field='shipMode';
+        else if(kl==='담당자'||kl==='담당'||kl==='mgr'||kl==='manager')field='mgr';
         else if(kl.includes('거래처')||kl.includes('customer'))field='customer';
         else if(kl.includes('발주일')||kl.includes('orderdate'))field='orderDate';
         else if(kl.includes('barcode')||kl.includes('바코드'))field='barcode';
@@ -2467,11 +2486,18 @@ function handleRawUpload(input){
 
         const key=`${fixedCust}|${odate}`;
         if(!invMap[key])invMap[key]={rawCustomer:fixedCust,customer:fixedCust,custExact:true,orderDate:odate,
-          payDate:'',shipDate:'',notes:[],items:[]};
+          payDate:'',shipDate:'',mgr:'',notes:[],items:[]};
         const g=invMap[key];
         for(const field of ['payDate','shipDate']){
           if(g[field]&&dates[field]&&g[field]!==dates[field])error(`같은 발주일(${odate}) 주문의 ${labels[field]}이 다릅니다. ${g[field]} / ${dates[field]} 값을 확인해 주세요.`);
           else if(dates[field])g[field]=dates[field];
+        }
+        const rowMgr=colMap.mgr?String(row[colMap.mgr]??'').trim():'';
+        if(rowMgr){
+          const mgrIssue=rawUploadManagerIssue(rowMgr,odate,fixedCustObj?.mgr);
+          if(mgrIssue)error(mgrIssue);
+          else if(g.mgr&&g.mgr!==rowMgr)error(`같은 발주일(${odate}) 주문의 담당자가 다릅니다. ${g.mgr} / ${rowMgr} 값을 확인해 주세요.`);
+          else g.mgr=rowMgr;
         }
         if(issues.length!==before)return;
 
@@ -2499,6 +2525,7 @@ function handleRawUpload(input){
       window._rawUploadData=Object.values(invMap);
       window._rawPriceAlerts=priceAlerts;
       window._rawKeepExcelPrice=false;
+      window._rawDocsFresh=true;
       _showRawPreviewModal(unmappedBarcode);
     }catch(err){showRawUploadIssues([{message:'파일을 읽을 수 없습니다. 파일 형식과 내용을 확인해 주세요.'}]);}
   };
@@ -2550,6 +2577,7 @@ function _showRawPreviewModal(unmappedBarcode){
       ${custHtml}
       <span class="badge bg-gray" style="cursor:pointer" onclick="_showRawGroupItems(${gi})">${g.orderDate||'-'}</span>
       <span style="color:var(--text2);cursor:pointer" onclick="_showRawGroupItems(${gi})">${g.items.length}개 품목</span>
+      ${g.mgr?`<span class="badge bg-gray" title="RAW 파일의 담당자 칸">담당 ${esc(g.mgr)}</span>`:''}
       ${g.notes?.length?`<span style="font-size:10px;color:var(--text2);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(g.notes.join(' / '))}">📝 ${esc(g.notes.join(' / '))}</span>`:''}
       <span style="color:var(--purple-dark);font-weight:600">${fmt(paid)}</span>
       ${foc?`<span style="color:var(--red);font-size:10px">FOC ${foc}개</span>`:''}
@@ -2602,6 +2630,8 @@ function _showRawPreviewModal(unmappedBarcode){
     }
   }
 
+  // 증빙 입력 줄은 새 파일을 불러올 때만 다시 그린다(단가 방식 전환 등으로 입력이 지워지지 않게).
+  if(window._rawDocsFresh){renderRawUploadDocs(groups);window._rawDocsFresh=false;}
   renderRawUploadStatus();
   om('m-raw-preview');
 }
@@ -2695,6 +2725,7 @@ function discardRawUpload(){
   if(_savingRawUpload){toast('업로드 저장이 끝날 때까지 기다려 주세요.');return;}
   if(!confirm('이 창의 업로드 내역을 비울까요? 이미 제출한 요청은 취소되지 않습니다. 변경 요청 목록에서 접수 여부를 확인하고 중복 제출하지 마세요.'))return;
   window._rawUploadData=null;window._rawPriceAlerts=[];window._rawKeepExcelPrice=false;
+  const docs=document.getElementById('raw-preview-docs');if(docs)docs.innerHTML='';
   cm('m-raw-preview');
 }
 
@@ -2707,6 +2738,11 @@ async function confirmRawUpload(){
   const keepExcel=!!window._rawKeepExcelPrice;
   const priceOk=groups.every(g=>g.items.every(it=>!it._priceAlert||it.price===(keepExcel?it._excelPrice:it._calcPrice)));
   if((keepExcel&&!rawHistoryPriceEligible(groups))||!priceOk){toast(`단가 방식을 확인할 수 없습니다. 발주일 ${RAW_HISTORY_PRICE_CUTOFF} 이전 주문만 엑셀 단가를 유지할 수 있습니다. 파일을 다시 불러와 주세요.`);return;}
+  const mgrIssue=pending.map(g=>rawUploadManagerIssue(g.mgr,g.orderDate,custByName(g.customer)?.mgr)).find(Boolean);
+  if(mgrIssue){toast(mgrIssue+' 파일을 고쳐 다시 불러와 주세요.');return;}
+  let documents;
+  try{documents=readNewDocs('ru');}catch(error){toast(error.message);return;}
+  if(documents.length&&(groups.length!==1||pending.length!==1)){toast('Drive 증빙은 주문 1건짜리 업로드에서만 함께 보낼 수 있습니다.');return;}
   _savingRawUpload=true;
   const controls=[...document.querySelectorAll('#m-raw-preview button,#m-raw-preview select')],states=controls.map(el=>({el,disabled:el.disabled}));
   controls.forEach(el=>el.disabled=true);
@@ -2719,9 +2755,12 @@ async function confirmRawUpload(){
         const baseNo=`${code}_${ym}`;
         const used=new Set([..._invoices.map(i=>i.no),...groups.map(x=>x._saveInvoice?.no)]);
         let no=baseNo,n=2;while(used.has(no))no=`${baseNo}_${n++}`;
-        g._saveInvoice={no,customer:g.customer,mgr:c?.mgr||'',order_date:odate,pay_date:g.payDate||null,ship_date:g.shipDate||null,status:'Ordered',ship_status:'준비중',foc:0,note:(g.notes||[]).join(' / ')};
+        g._saveInvoice={no,customer:g.customer,mgr:g.mgr||c?.mgr||'',order_date:odate,pay_date:g.payDate||null,ship_date:g.shipDate||null,status:'Ordered',ship_status:'준비중',foc:0,note:(g.notes||[]).join(' / ')};
       }
-      operations.push({...await invoiceChange(null,g._saveInvoice,g.items.map(it=>({name:it.name||it.barcode,barcode:it.barcode,sales_type:it.salesType||'Paid',qty:it.qty,price:it.price,ship_mode:it.shipMode??null}))),auto_number:true});
+      const operation={...await invoiceChange(null,g._saveInvoice,g.items.map(it=>({name:it.name||it.barcode,barcode:it.barcode,sales_type:it.salesType||'Paid',qty:it.qty,price:it.price,ship_mode:it.shipMode??null}))),auto_number:true};
+      // 새 주문의 증빙은 같은 작업에 실어 보내고, 서버가 승인 때 확정된 주문에 연결한다.
+      if(documents.length)operation.documents=documents;
+      operations.push(operation);
       g._saveStatus='saving';g._saveError='';
     }
     renderRawUploadStatus(groups);
