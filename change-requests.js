@@ -2,7 +2,10 @@
 'use strict';
 const clone=value=>JSON.parse(JSON.stringify(value));
 const sorted=rows=>clone(rows).sort((a,b)=>String(a.id).localeCompare(String(b.id)));
-function promptReasonForm(operations){
+const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// A fixed prefix (e.g. an exception tag) is always stored before the typed reason.
+function joinReason(prefix,reason){const p=String(prefix??'').trim(),r=String(reason??'').trim();return p?(r?p+'\n'+r:''):r;}
+function promptReasonForm(operations,{prefix=''}={}){
  return new Promise((resolve,reject)=>{
   const doc=root.document;
   if(!doc?.body){reject(Error('변경 사유 입력 화면을 열 수 없습니다.'));return;}
@@ -11,12 +14,12 @@ function promptReasonForm(operations){
   // ChangeSummary escapes every value; the lookup shows invoice numbers for links.
   const summary=root.ChangeSummary?.render(operations,{invoiceNo:id=>root.changeSummaryInvoiceNo?.(id)})||'';
   dialog.style.cssText='width:min('+(summary?'720px':'440px')+',90vw);margin:auto;border:1px solid #ddd;border-radius:12px;padding:24px;color:#222;background:white;box-shadow:0 12px 48px #0004;';
-  dialog.innerHTML='<form><h3 style="margin-top:0">변경 사유 입력</h3><p>관리자 승인 후 확정 자료에 반영됩니다.</p>'+(summary?'<style>'+root.ChangeSummary.css+'</style><details open style="margin:0 0 8px"><summary style="cursor:pointer;font-weight:600">변경 내역 확인</summary><div style="max-height:40vh;overflow:auto;margin-top:8px">'+summary+'</div></details>':'')+'<label>변경 사유<textarea required maxlength="2000" rows="4" style="display:block;width:100%;box-sizing:border-box;margin:12px 0" placeholder="변경 내용과 근거를 입력하세요"></textarea></label><div style="display:flex;justify-content:flex-end;gap:8px"><button type="button" data-cancel>취소</button><button type="submit">변경 요청 제출</button></div></form>';
+  dialog.innerHTML='<form><h3 style="margin-top:0">변경 사유 입력</h3><p>관리자 승인 후 확정 자료에 반영됩니다.</p>'+(summary?'<style>'+root.ChangeSummary.css+'</style><details open style="margin:0 0 8px"><summary style="cursor:pointer;font-weight:600">변경 내역 확인</summary><div style="max-height:40vh;overflow:auto;margin-top:8px">'+summary+'</div></details>':'')+(prefix?'<p data-reason-prefix style="margin:12px 0 0;padding:8px 10px;border:1px solid #f59e0b;border-radius:8px;background:#fff7e6;white-space:pre-wrap">'+esc(prefix)+'</p><p style="margin:4px 0 0;font-size:12px;color:#666">위 문구는 사유 앞에 자동으로 붙어 관리자에게 보입니다. 아래에 증빙 근거를 적어 주세요.</p>':'')+'<label>변경 사유<textarea required maxlength="'+(2000-(prefix?String(prefix).trim().length+1:0))+'" rows="4" style="display:block;width:100%;box-sizing:border-box;margin:12px 0" placeholder="변경 내용과 근거를 입력하세요"></textarea></label><div style="display:flex;justify-content:flex-end;gap:8px"><button type="button" data-cancel>취소</button><button type="submit">변경 요청 제출</button></div></form>';
   const input=dialog.querySelector('textarea');let finished=false;
   function finish(value){if(finished)return;finished=true;dialog.close();dialog.remove();previous?.focus?.();resolve(value);}
   dialog.querySelector('form').addEventListener('submit',event=>{
    event.preventDefault();const value=input.value.trim();
-   if(!value||value.length>2000){input.setCustomValidity('변경 사유를 1~2000자로 입력하세요.');input.reportValidity();return;}
+   if(!value||joinReason(prefix,value).length>2000){input.setCustomValidity('변경 사유를 1~2000자로 입력하세요.');input.reportValidity();return;}
    finish(value);
   });
   input.addEventListener('input',()=>input.setCustomValidity(''));
@@ -55,9 +58,14 @@ function createClient({sb,promptReason=promptReasonForm,notify=()=>{}}){
   const started=epoch;
   // Register before awaiting a synchronous or asynchronous reason dialog.
   attempt.promise=Promise.resolve().then(async()=>{
-    const reason=options.reason===undefined?(attempt.reason??await promptReason(JSON.parse(serialized))):options.reason;
+    const prefix=String(options.reasonPrefix??'').trim();
+    let reason;
+    if(options.reason!==undefined)reason=options.reason===null?null:joinReason(prefix,options.reason);
+    else if(attempt.reason!==undefined)reason=attempt.reason;
+    else{const typed=await promptReason(JSON.parse(serialized),{prefix});reason=typed===null||typed===undefined?null:joinReason(prefix,typed);}
     if(reason===null||!String(reason).trim()){attempts.delete(serialized);return null;}
-    attempt.reason=String(reason).trim();
+    if(reason.length>2000){attempts.delete(serialized);throw Error('변경 사유가 2000자를 넘습니다. 사유를 줄여 주세요.');}
+    attempt.reason=reason;
     if(started!==epoch)throw Error('로그인 계정이 변경됐습니다. 새 계정에서 요청을 다시 확인해 주세요.');
     const {data,error}=await sb.rpc('submit_change_request',{p_operations:JSON.parse(serialized),p_reason:attempt.reason,p_client_id:attempt.id});
     if(started!==epoch)throw Error('로그인 계정이 변경됐습니다. 이전 계정의 요청 목록을 확인해 주세요.');

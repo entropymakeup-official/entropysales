@@ -2344,6 +2344,35 @@ function _matchCust(name){
   return{matched:best,score,exact:false};
 }
 
+// 과거 기록 복원: 이 날짜 이전 발주(합류 전 유실 기록)만 엑셀 단가를 그대로 제출할 수 있다.
+// 이후 주문은 항상 기준가 × 공급률 계산가로 저장된다.
+const RAW_HISTORY_PRICE_CUTOFF='2026-09-01';
+function rawHistoryPriceEligible(groups){
+  return Array.isArray(groups)&&groups.length>0&&groups.every(g=>/^\d{4}-\d{2}-\d{2}$/.test(g?.orderDate||'')&&g.orderDate<RAW_HISTORY_PRICE_CUTOFF);
+}
+// 단가 알림 줄을 엑셀 단가(on) 또는 계산가(off)로 맞춘다. 제출을 시작한 업로드는 바꾸지 않는다.
+function applyRawHistoryPrice(groups,on){
+  if(on&&!rawHistoryPriceEligible(groups))return false;
+  if((groups||[]).some(g=>g._saveInvoice))return false;
+  groups.forEach(g=>g.items.forEach(it=>{if(it._priceAlert)it.price=on?it._excelPrice:it._calcPrice;}));
+  window._rawKeepExcelPrice=!!on;
+  return true;
+}
+function setRawKeepExcelPrice(on){
+  if(_savingRawUpload){toast('업로드 저장이 끝날 때까지 기다려 주세요.');return;}
+  const groups=window._rawUploadData||[];
+  if(groups.some(g=>g._saveInvoice)){toast('이미 제출을 시작한 업로드는 단가 방식을 바꿀 수 없습니다.');_showRawPreviewModal();return;}
+  if(on&&!rawHistoryPriceEligible(groups)){toast(`발주일이 ${RAW_HISTORY_PRICE_CUTOFF} 이전인 주문만 엑셀 단가를 유지할 수 있습니다.`);_showRawPreviewModal();return;}
+  applyRawHistoryPrice(groups,on);
+  _showRawPreviewModal();
+}
+function rawHistoryPriceReasonPrefix(groups){
+  const lines=[];let diff=0;
+  groups.forEach(g=>g.items.forEach(it=>{if(it._priceAlert){lines.push(it);if(it.salesType==='Paid')diff+=it.qty*(it._excelPrice-it._calcPrice);}}));
+  const sign=diff>0?'+':diff<0?'−':'';
+  return `[과거 기록 복원 · 엑셀 단가 유지] 발주일 ${RAW_HISTORY_PRICE_CUTOFF} 이전 주문 ${groups.length}건 · 계산가와 다른 단가 ${lines.length}줄 · Paid 차이 ${sign}${Math.abs(diff).toLocaleString('ko-KR')}원(계산가 대비)`;
+}
+
 function handleRawUpload(input){
   if(_savingRawUpload){toast('업로드 저장이 끝날 때까지 기다려 주세요.');return;}
   if(window._rawUploadData?.length){toast('기존 업로드를 이어서 처리하거나 미리보기에서 비운 뒤 새 파일을 선택해 주세요.');return;}
@@ -2447,7 +2476,8 @@ function handleRawUpload(input){
         }
         if(issues.length!==before)return;
 
-        if(calcPrice!==null&&excelPrice>0&&excelPrice!==calcPrice){
+        const priceAlert=calcPrice!==null&&excelPrice>0&&excelPrice!==calcPrice;
+        if(priceAlert){
           priceAlerts.push({barcode,name:mappedName,customer:fixedCust,excelPrice,calcPrice,retailPrice,supplyRate,basis:supply.source,rsp:supply.rsp});
         }
 
@@ -2461,7 +2491,7 @@ function handleRawUpload(input){
           qty,
           price:finalPrice,
           shipMode,
-          _mapped:!!prod,_calcPrice:calcPrice,_excelPrice:excelPrice,_supplyRate:supplyRate,_priceBasis:supply.source
+          _mapped:!!prod,_calcPrice:calcPrice,_excelPrice:excelPrice,_supplyRate:supplyRate,_priceBasis:supply.source,_priceAlert:priceAlert
         });
       });
 
@@ -2469,6 +2499,7 @@ function handleRawUpload(input){
       if(!Object.keys(invMap).length){showRawUploadIssues([{message:'입력된 품목이 없습니다.'}]);return;}
       window._rawUploadData=Object.values(invMap);
       window._rawPriceAlerts=priceAlerts;
+      window._rawKeepExcelPrice=false;
       _showRawPreviewModal(unmappedBarcode);
     }catch(err){showRawUploadIssues([{message:'파일을 읽을 수 없습니다. 파일 형식과 내용을 확인해 주세요.'}]);}
   };
@@ -2537,8 +2568,16 @@ function _showRawPreviewModal(unmappedBarcode){
   const priceWarnEl=document.getElementById('raw-price-warn');
   if(priceWarnEl){
     if(priceAlerts.length){
+      const keep=!!window._rawKeepExcelPrice,eligible=rawHistoryPriceEligible(groups),locked=groups.some(g=>g._saveInvoice);
+      const historyHtml=eligible
+        ?`<label style="display:flex;gap:6px;align-items:flex-start;margin:8px 0;font-size:11px;padding:8px 10px;border:1px solid var(--orange,#f59e0b);border-radius:var(--radius);background:var(--bg2)">
+            <input type="checkbox" id="raw-keep-excel-price" ${keep?'checked':''} ${locked||_savingRawUpload?'disabled':''} onchange="setRawKeepExcelPrice(this.checked)">
+            <span><strong>과거 기록 복원: 엑셀 단가 유지</strong><br>모든 주문의 발주일이 ${RAW_HISTORY_PRICE_CUTOFF} 이전이라 선택할 수 있습니다. 당시 계약 단가로 유실 기록을 채울 때만 쓰고, 제출 사유에 증빙(세금계산서·입금·거래명세서)을 적어 주세요. 사유 앞에 예외 표시가 자동으로 붙습니다.</span>
+          </label>`
+        :`<div style="margin:8px 0;font-size:11px;color:var(--text2)">발주일이 ${RAW_HISTORY_PRICE_CUTOFF} 이후인 주문이 있어 계산가로만 제출됩니다.</div>`;
       priceWarnEl.innerHTML=`
-        <div class="sdiv" style="margin-top:12px;color:var(--orange,#f59e0b)">⚠ 단가 불일치 ${priceAlerts.length}건 — 기준가 × 공급률 계산가로 자동 적용됩니다. 거래처 계약 가격표와 다르면 거래처 관리에서 기준 소비자가를 등록해 주세요.</div>
+        <div class="sdiv" style="margin-top:12px;color:var(--orange,#f59e0b)">⚠ 단가 불일치 ${priceAlerts.length}건 — ${keep?'<strong>엑셀 단가 그대로 제출됩니다(과거 기록 복원).</strong>':'기준가 × 공급률 계산가로 자동 적용됩니다. 거래처 계약 가격표와 다르면 거래처 관리에서 기준 소비자가를 등록해 주세요.'}</div>
+        ${historyHtml}
         <div style="max-height:140px;overflow-y:auto;border:0.5px solid var(--orange,#f59e0b);border-radius:var(--radius);font-size:11px">
           <table style="width:100%;border-collapse:collapse">
             <thead><tr style="background:var(--bg3)">
@@ -2656,7 +2695,7 @@ function showRawUploadIssues(issues){
 function discardRawUpload(){
   if(_savingRawUpload){toast('업로드 저장이 끝날 때까지 기다려 주세요.');return;}
   if(!confirm('이 창의 업로드 내역을 비울까요? 이미 제출한 요청은 취소되지 않습니다. 변경 요청 목록에서 접수 여부를 확인하고 중복 제출하지 마세요.'))return;
-  window._rawUploadData=null;window._rawPriceAlerts=[];
+  window._rawUploadData=null;window._rawPriceAlerts=[];window._rawKeepExcelPrice=false;
   cm('m-raw-preview');
 }
 
@@ -2665,6 +2704,10 @@ async function confirmRawUpload(){
   const groups=window._rawUploadData;if(!groups?.length)return;
   const pending=groups.filter(g=>!['requested','approved','rejected'].includes(g._saveStatus));if(!pending.length)return;
   if(pending.some(g=>!g.customer||!g.items?.length)){toast('모든 주문의 거래처와 품목을 확인해 주세요.');return;}
+  // 엑셀 단가 유지는 전체 업로드가 기준일 이전일 때만, 그리고 단가가 표시된 그대로일 때만 제출한다.
+  const keepExcel=!!window._rawKeepExcelPrice;
+  const priceOk=groups.every(g=>g.items.every(it=>!it._priceAlert||it.price===(keepExcel?it._excelPrice:it._calcPrice)));
+  if((keepExcel&&!rawHistoryPriceEligible(groups))||!priceOk){toast(`단가 방식을 확인할 수 없습니다. 발주일 ${RAW_HISTORY_PRICE_CUTOFF} 이전 주문만 엑셀 단가를 유지할 수 있습니다. 파일을 다시 불러와 주세요.`);return;}
   _savingRawUpload=true;
   const controls=[...document.querySelectorAll('#m-raw-preview button,#m-raw-preview select')],states=controls.map(el=>({el,disabled:el.disabled}));
   controls.forEach(el=>el.disabled=true);
@@ -2683,7 +2726,7 @@ async function confirmRawUpload(){
       g._saveStatus='saving';g._saveError='';
     }
     renderRawUploadStatus(groups);
-    const result=await changeRequests.submit(operations);
+    const result=await changeRequests.submit(operations,keepExcel?{reasonPrefix:rawHistoryPriceReasonPrefix(groups)}:{});
     for(const g of pending){g._saveStatus=result?(result.status==='pending'?'requested':result.status):'pending';if(result)g._requestId=result.id;}
     if(result)toast(ChangeRequests.message(result));
   }catch(error){for(const g of pending){g._saveStatus=/^[0-9A-Z]{5}$/.test(error.code||'')?'failed':'unknown';g._saveError=error?.message||String(error);}toast('요청 실패 또는 확인 필요. 입력과 요청 번호를 유지했습니다. 변경 요청 목록을 확인해 주세요.');}
