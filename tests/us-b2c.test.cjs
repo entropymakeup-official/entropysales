@@ -74,3 +74,18 @@ test('get_us_b2c_sales aggregates like the ERP view and only for company users',
   await assert.rejects(()=>db.query("select public.get_us_b2c_sales('2023-01-01','2025-10-01')"),/RANGE_TOO_LONG/);
  }finally{await db.close();}
 });
+
+test('menu tabs fix the channel and keep each channel range separately',async()=>{
+ const els={};const doc={getElementById:id=>(els[id]??={id,innerHTML:'',value:''})};
+ const calls=[];
+ const client={rpc:async(_,a)=>{calls.push(a);return {data:{range:{start:a.p_start,end:a.p_end},coverage:cov,daily:[],products:[],snapshot:'2026-12-02'},error:null};}};
+ const page=Page.mountTab({client,doc,Chart:null});
+ await page.show('AMAZON');
+ assert.deepEqual(page.state.range,{start:'2024-12-01',end:'2025-11-30'});
+ assert.doesNotMatch(els['topbar-actions'].innerHTML,/ub-ch/,'채널 선택 상자는 없음(메뉴로 고름)');
+ await page.show('TIKTOK');
+ assert.deepEqual(page.state.range,{start:'2024-11-01',end:'2025-10-11'});
+ const n=calls.length;await page.show('AMAZON');
+ assert.equal(calls.length,n,'돌아오면 기억한 결과를 다시 씀');assert.equal(page.state.range.end,'2025-11-30');
+ page.hide();assert.equal(els['topbar-actions'].innerHTML,'');
+});

@@ -1,6 +1,6 @@
 (function(root,factory){const api=factory(root);if(typeof module==='object'&&module.exports)module.exports=api;else root.UsB2cPage=api;})(typeof globalThis!=='undefined'?globalThis:this,function(root){
 'use strict';
-// 미국 B2C 매출 탭(Amazon·TikTok Shop·Shopify). 자료: get_us_b2c_sales(시작,끝) RPC, 계산: us-b2c-model.js.
+// 글로벌 B2C 채널 탭(Amazon·TikTok Shop·Shopify, 메뉴마다 채널 고정). 자료: get_us_b2c_sales(시작,끝) RPC, 계산: us-b2c-model.js.
 // 자료는 2026-12-02 ERP에서 복사한 스냅샷이라 그 뒤 주문은 없다. 화면 상단에 채널별 적재 기간을 항상 보여 준다.
 const M=root.UsB2cModel||(typeof require==='function'?require('./us-b2c-model.js'):null);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -36,15 +36,13 @@ function render(data,channel,grain){
 
 function mountTab({client,doc=root.document,Chart=root.Chart}={}){
  const $=id=>doc.getElementById(id);
- const state={active:false,channel:'ALL',grain:'month',range:null,coverage:null,data:null,loading:false,error:'',gen:0,chart:null};
+ const state={active:false,channel:'AMAZON',grain:'month',range:null,coverage:null,data:null,loading:false,error:'',gen:0,chart:null,saved:{}};
  async function fetchRange(start,end){const {data,error}=await client.rpc('get_us_b2c_sales',{p_start:start,p_end:end});if(error)throw error;return data;}
  function controls(){
   const r=state.range||{start:'',end:''};
-  $('topbar-actions').innerHTML=`<div class="fb" style="margin:0"><select id="ub-ch" aria-label="채널"><option value="ALL">전체 채널</option>${M.CHANNELS.map(c=>`<option value="${c}"${state.channel===c?' selected':''}>${esc(M.LABEL[c])}</option>`).join('')}</select>`
-   +`<input type="date" id="ub-start" value="${esc(r.start)}" aria-label="시작일"><span>~</span><input type="date" id="ub-end" value="${esc(r.end)}" aria-label="종료일">`
+  $('topbar-actions').innerHTML=`<div class="fb" style="margin:0"><input type="date" id="ub-start" value="${esc(r.start)}" aria-label="시작일"><span>~</span><input type="date" id="ub-end" value="${esc(r.end)}" aria-label="종료일">`
    +`<select id="ub-grain" aria-label="추이 단위"><option value="month"${state.grain==='month'?' selected':''}>월</option><option value="week"${state.grain==='week'?' selected':''}>주</option></select>`
    +`<button type="button" class="btn" id="ub-apply"><i class="ti ti-search"></i> 조회</button><button type="button" class="btn" id="ub-default">기본 기간</button></div>`;
-  $('ub-ch').onchange=e=>{state.channel=e.target.value;state.range=null;load();};
   $('ub-grain').onchange=e=>{state.grain=e.target.value;paint();};
   $('ub-apply').onclick=()=>{const s=$('ub-start').value,e=$('ub-end').value;if(!M.validDate(s)||!M.validDate(e)||s>e){state.error='시작일과 종료일을 확인해 주세요.';paint();return;}state.range={start:s,end:e};load();};
   $('ub-default').onclick=()=>{state.range=null;load();};
@@ -80,13 +78,21 @@ function mountTab({client,doc=root.document,Chart=root.Chart}={}){
   }catch(e){if(my!==state.gen)return;state.error='불러오지 못했어요: '+(e?.message||e);}
   finally{if(my===state.gen){state.loading=false;if(state.active){controls();paint();}}}
  }
- function show(){state.active=true;controls();if(state.data&&!state.loading){paint();return;}return load();}
+ // 채널은 왼쪽 메뉴(글로벌 B2C > Amazon·TikTok Shop·Shopify)로 고른다. 채널마다 마지막 조회 기간·결과를 기억한다.
+ function show(channel){
+  if(channel&&channel!==state.channel){
+   state.saved[state.channel]={range:state.range,data:state.data};
+   const prev=state.saved[channel]||{};
+   state.gen++;Object.assign(state,{channel,range:prev.range||null,data:prev.data||null,loading:false,error:''});
+  }
+  state.active=true;controls();if(state.data&&!state.loading){paint();return;}return load();
+ }
  function hide(){
   if(!state.active)return;state.active=false;
   if(state.chart){state.chart.destroy?.();state.chart=null;}
-  const tb=$('topbar-actions');if(tb&&String(tb.innerHTML||'').includes('id="ub-ch"'))tb.innerHTML='';
+  const tb=$('topbar-actions');if(tb&&String(tb.innerHTML||'').includes('id="ub-start"'))tb.innerHTML='';
  }
- client.auth?.onAuthStateChange?.(ev=>{if(ev==='SIGNED_OUT'){hide();state.gen++;Object.assign(state,{data:null,coverage:null,range:null,error:'',loading:false});}});
+ client.auth?.onAuthStateChange?.(ev=>{if(ev==='SIGNED_OUT'){hide();state.gen++;Object.assign(state,{data:null,coverage:null,range:null,error:'',loading:false,saved:{}});}});
  return {show,hide,load,state};
 }
 return {render,mountTab};
