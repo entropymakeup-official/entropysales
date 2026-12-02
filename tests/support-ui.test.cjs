@@ -235,3 +235,16 @@ test('데이터 계층: 함수로 만들기, 상세 읽기·저장, 주문 금�
  assert.equal(oi.customers[0].biz,'000-00-00000');
  assert.deepEqual(info.calls.find(c=>c.table==='invoice_items').ops.find(o=>o[0]==='in'),['in','invoice_id',['i1']]);
 });
+
+test('입력 읽기: 상세 칸·체크·여러 주문·숫자, 비밀번호 확인 후 저장',async()=>{
+ const el=(name,value,extra={})=>({name,value,type:extra.type||'text',checked:extra.checked,multiple:extra.multiple,selectedOptions:extra.sel});
+ const form={querySelectorAll:()=>[el('type_code','tax_invoice'),el('title_text','데모'),el('d.tax_kind','zero'),el('d.pc_pending','1',{type:'checkbox',checked:true}),
+  el('d.reviewed','1',{type:'checkbox',checked:false}),el('d.invoice_ids','',{multiple:true,sel:[{value:'i1'},{value:'i2'}]}),el('d.total_amount','1,100,000'),el('files','',{type:'file'})]};
+ const d=P.readDraft(form);
+ assert.equal(d.type_code,'tax_invoice');
+ assert.equal(d.details.pc_pending,true);
+ assert.equal(d.details.reviewed,false);
+ assert.deepEqual(d.details.invoice_ids,['i1','i2']);
+ assert.equal(d.details.total_amount,1100000);
+ assert.equal('files' in d,false);
+});

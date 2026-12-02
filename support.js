@@ -195,6 +195,22 @@ function renderDetail(r,ctx){
    return `<li>${esc(kstTime(h.changed_at))} · ${esc(nameOf(h.changed_by_text,people))} · ${esc(HISTORY_LABELS[h.field_code]||h.field_code)}${h.field_code==='created'?'':`: ${esc(show(h.from_text))} → ${esc(show(h.to_text))}`}</li>`;}).join('')}</ol></details>`;
 }
 
+const MONEY_KEYS=new Set(Object.values(M.FIELDS).flat().filter(f=>f.kind==='money').map(f=>f.key));
+function readDraft(form){
+ const d={details:{}};
+ for(const el of form.querySelectorAll('[name]')){
+  if(el.type==='file')continue;
+  if(!String(el.name).startsWith('d.')){d[el.name]=el.value;continue;}
+  const k=el.name.slice(2);
+  if(el.type==='checkbox')d.details[k]=Boolean(el.checked);
+  else if(el.multiple)d.details[k]=Array.from(el.selectedOptions||[]).map(o=>o.value);
+  else if(MONEY_KEYS.has(k)){const n=M.money(el.value);d.details[k]=n==null?String(el.value||'').trim():n;}
+  else d.details[k]=String(el.value??'').trim();
+ }
+ for(const [k,v] of Object.entries(d.details))if(v===''||(Array.isArray(v)&&!v.length))delete d.details[k];
+ return d;
+}
+
 function renderForm(d,ctx){
  const edit=ctx.mode==='edit',det=d.details||{},type=d.type_code||'';
  const fg=(name,label,input,wide)=>`<div class="fg${wide?' lg-wide':''}"><label for="sp-f-${name}">${label}</label>${input}</div>`;
@@ -223,12 +239,12 @@ function renderForm(d,ctx){
 }
 
 // ── 화면 연결 ──
-function mountTab({document,client,onMessage=()=>{},now=()=>Date.now(),confirm=m=>root.confirm(m),open=u=>root.open(u,'_blank'),pageUrl=''}){
+function mountTab({document,client,onMessage=()=>{},now=()=>Date.now(),confirm=m=>root.confirm(m),open=u=>root.open(u,'_blank'),pageUrl='',clipboard=root.navigator?.clipboard}){
  const $=id=>document.getElementById(id);
  const api=createApi(client,{now});
  const EMPTY=()=>({requests:[],files:[],handlers:[],people:[],invoices:[]});
  const state={active:false,loaded:false,loading:false,error:'',email:'',isHandler:false,data:EMPTY(),tab:'todo',q:'',
-  selected:null,detail:{comments:[],history:[]},detailLoading:false,pending:null,detailError:'',detailNote:'',busy:false,form:null,editTarget:null,pendingOpen:null,ready:Promise.resolve(),commentDraft:'',renderedId:null};
+  selected:null,detail:{comments:[],history:[],details:null},detailLoading:false,pending:null,detailError:'',detailNote:'',busy:false,form:null,editTarget:null,pendingOpen:null,ready:Promise.resolve(),commentDraft:'',renderedId:null,formDraft:null};
  let generation=0;
  const say=t=>{if(t)onMessage(t);};
  const current=()=>state.data.requests.find(r=>r.id===state.selected);
@@ -262,12 +278,12 @@ function mountTab({document,client,onMessage=()=>{},now=()=>Date.now(),confirm=m
  function drawDetail(){
   const d=$('sp-detail'),r=current();if(!d||!r)return;
   captureInputs();
-  d.innerHTML=renderDetail(r,{...ctx(),...state.detail,loading:state.detailLoading,pending:state.pending,error:state.detailError,note:state.detailNote,commentDraft:state.commentDraft});
+  d.innerHTML=renderDetail(r,{...ctx(),...state.detail,loading:state.detailLoading,pending:state.pending,error:state.detailError,note:state.detailNote,commentDraft:state.commentDraft,details:state.detail.details??null});
   state.renderedId=r.id;
   if(state.busy)setBusy(true);
  }
  function focusPending(){try{$('sp-detail')?.querySelector?.('[data-autofocus]')?.focus?.();}catch(_){}}
- function closeDetail(){state.selected=null;state.renderedId=null;state.commentDraft='';state.pending=null;state.detailError='';state.detailNote='';state.detail={comments:[],history:[]};const d=$('sp-detail');dlgClose(d);if(d)d.innerHTML='';}
+ function closeDetail(){state.selected=null;state.renderedId=null;state.commentDraft='';state.pending=null;state.detailError='';state.detailNote='';state.detail={comments:[],history:[],details:null};const d=$('sp-detail');dlgClose(d);if(d)d.innerHTML='';}
  function closeForm(){state.form=null;state.editTarget=null;const f=$('sp-form');dlgClose(f);if(f)f.innerHTML='';}
 
  async function openDetail(id,{keep=false}={}){
@@ -276,7 +292,7 @@ function mountTab({document,client,onMessage=()=>{},now=()=>Date.now(),confirm=m
   state.selected=id;
   if(!keep||!same){captureInputs();state.pending=null;state.detailError='';state.detailNote='';state.commentDraft='';state.renderedId=null;}
   if(!current()){closeDetail();say('요청을 찾지 못했어요. 닫힌 지 180일이 지났거나 지워진 요청일 수 있어요.');return;}
-  state.detail={comments:[],history:[]};state.detailLoading=true;
+  state.detail={comments:[],history:[],details:null};state.detailLoading=true;
   const g=generation;
   drawDetail();dlgOpen($('sp-detail'));
   try{const det=await api.loadDetail(id);if(g!==generation||state.selected!==id)return;state.detail=det;}
@@ -319,7 +335,7 @@ function mountTab({document,client,onMessage=()=>{},now=()=>Date.now(),confirm=m
  function chooseStatus(to){
   const r=current();if(!r||state.busy)return;
   if(to==='done'||to==='canceled'||M.needsNote(r.status_code,to)){
-   if(to==='done'&&!resultCount(state.data.files,r.id))return fail(M.errorMessage('SUPPORT_RESULT_FILE_REQUIRED'));
+   if(to==='done'&&M.needsResultFile(r.type_code)&&!resultCount(state.data.files,r.id))return fail(M.errorMessage('SUPPORT_RESULT_FILE_REQUIRED'));
    state.pending={kind:'status',to};state.detailError='';drawDetail();focusPending();return;
   }
   return saveStatus(r,to,{});
@@ -327,7 +343,7 @@ function mountTab({document,client,onMessage=()=>{},now=()=>Date.now(),confirm=m
  function saveStatus(r,to,fields){
   const owner=state.email===String(r.requester_email||'').toLowerCase();
   const patch={status_code:to,...fields};
-  const check=M.checkTransition({isHandler:state.isHandler,isOwner:owner,from:r.status_code,to,fields:{...r,...patch},resultFiles:resultCount(state.data.files,r.id)});
+  const check=M.checkTransition({isHandler:state.isHandler,isOwner:owner,from:r.status_code,to,type:r.type_code,fields:{...r,...patch},resultFiles:resultCount(state.data.files,r.id)});
   if(!check.ok)return fail(check.reason);
   return run(async()=>{await api.update(r.id,r.status_code,patch);state.pending=null;},`${M.STATUSES[to]}(으)로 바꿨어요.`);
  }
@@ -346,20 +362,64 @@ function mountTab({document,client,onMessage=()=>{},now=()=>Date.now(),confirm=m
 
  function openForm(mode,draft){
   const f=$('sp-form');if(!state.active||!f)return;
-  state.form={mode};
-  f.innerHTML=renderForm(draft,{invoices:state.data.invoices,mode});dlgOpen(f);
+  state.form={mode,legacy:mode==='edit'&&Boolean(draft.amount_text||draft.issue_date)&&draft.details==null};
+  state.formDraft=draft;
+  f.innerHTML=renderForm(draft,{invoices:state.data.invoices,mode,legacy:state.form.legacy});dlgOpen(f);
   try{f.querySelector?.('select,input')?.focus?.();}catch(_){}
  }
+ function redrawForm(){
+  const f=$('sp-form'),form=f?.querySelector?.('form');if(!form||!state.form)return;
+  const d=readDraft(form);state.formDraft={...state.formDraft,...d,details:{...d.details}};
+  f.innerHTML=renderForm(state.formDraft,{invoices:state.data.invoices,mode:state.form.mode,legacy:state.form.legacy});
+ }
  function openNew(){if(!state.active||!state.loaded)return;state.editTarget=null;openForm('create',{});}
- function openEdit(){const r=current();if(!r)return;state.editTarget={id:r.id,status_code:r.status_code};openForm('edit',{...r});}
+ function openEdit(){const r=current();if(!r)return;state.editTarget={id:r.id,status_code:r.status_code,type_code:r.type_code};openForm('edit',{...r,details:state.detail.details??null});}
  const formError=t=>{const el=$('sp-form-error');if(el)el.textContent=t||'';};
+ async function fillOrders(){
+  const form=$('sp-form')?.querySelector?.('form');if(!form||state.busy)return;
+  const d=readDraft(form),ids=d.details.invoice_ids||[];
+  if(!ids.length)return formError('포함 주문을 먼저 골라 주세요.');
+  const invs=ids.map(id=>state.data.invoices.find(i=>i.id===id)).filter(Boolean);
+  setBusy(true);
+  try{
+   const info=await api.loadOrderInfo(ids,invs.map(i=>i.customer));
+   const total=M.paidTotal(info.items);
+   const cust=info.customers.find(c=>c.name===invs[0]?.customer);
+   const det={...d.details,total_amount:total};
+   const taxable=(det.tax_kind||(cust?.tax==='과세'?'taxable':cust?.tax==='영세'?'zero':''))==='taxable';
+   if(!det.tax_kind&&cust?.tax)det.tax_kind=cust.tax==='과세'?'taxable':'zero';
+   if(taxable){const s=M.splitVat(total);det.supply_amount=s.supply;det.vat_amount=s.vat;}else{det.supply_amount=total;det.vat_amount=0;}
+   if(!det.biz_no&&cust?.biz)det.biz_no=cust.biz;
+   state.formDraft={...state.formDraft,...d,counterparty_text:d.counterparty_text||invs[0]?.customer||'',details:det};
+   $('sp-form').innerHTML=renderForm(state.formDraft,{invoices:state.data.invoices,mode:state.form.mode,legacy:state.form.legacy});
+   formError(taxable?'유상 품목 합계로 채웠어요. 공급가·세액은 합계÷1.1로 나눈 값이라, 거래처 마감내역과 다르면 고치고 금액 근거를 적어 주세요.':'유상 품목 합계로 채웠어요.');
+  }catch(e){formError(M.errorMessage(e));}
+  finally{setBusy(false);}
+ }
+ async function copyFlex(){
+  const form=$('sp-form')?.querySelector?.('form');if(!form)return;
+  const text=M.flexCopyText(readDraft(form).details,state.data.invoices);
+  try{await clipboard.writeText(text);formError('Flex에 붙여넣을 내용을 복사했어요.');}
+  catch(_){formError('복사하지 못했어요. 아래 내용을 직접 복사해 주세요:\n'+text);}
+ }
+ const pwTexts=draft=>[draft.title_text,draft.note_text,...Object.values(draft.details).map(v=>Array.isArray(v)?'':String(v))];
  async function submitEdit(form){
   if(state.busy)return;const t=state.editTarget;if(!t)return;
-  const draft=readForm(form),errors=M.validateDraft(draft);
+  const draft=readDraft(form),hasDetails=state.formDraft?.details!=null||Object.keys(draft.details).length>0;
+  const errors=M.validateDraft(draft,{typeChanged:draft.type_code!==t.type_code});
   if(errors.length)return formError(errors.join(' '));
+  if(M.passwordHit(pwTexts(draft))
+     &&!confirm('비밀번호처럼 보이는 내용이 있어요. 로그인 정보는 적지 말고 보관 위치만 적어 주세요. 그래도 저장할까요?'))return;
   setBusy(true);formError('');
-  try{await api.update(t.id,t.status_code,M.toInsertRow(draft));closeForm();state.detailNote='요약을 저장했어요.';say(state.detailNote);await reload();}
-  catch(e){
+  try{
+   const row=M.toInsertRow(hasDetails?draft:{...draft,details:undefined});
+   await api.update(t.id,t.status_code,row);
+   if(hasDetails){
+    try{await api.saveDetails(t.id,draft.details);}
+    catch(e){formError('요약은 저장했지만 상세는 저장하지 못했어요: '+M.errorMessage(e));await reload();return;}
+   }
+   closeForm();state.detailNote='요약을 저장했어요.';say(state.detailNote);await reload();
+  }catch(e){
    if(!isStale(e)){formError(M.errorMessage(e));return;}
    formError(STALE_TEXT);await reload();
    const fresh=state.data.requests.find(x=>x.id===t.id);
@@ -369,13 +429,15 @@ function mountTab({document,client,onMessage=()=>{},now=()=>Date.now(),confirm=m
  }
  async function submitCreate(form){
   if(state.busy)return;
-  const draft=readForm(form),errors=M.validateDraft(draft);
+  const draft=readDraft(form),picked=Array.from($('sp-f-files')?.files||[]);
+  const errors=M.validateDraft(draft,{create:true,nowMs:now(),fileCount:picked.length});
   if(errors.length)return formError(errors.join(' '));
-  const picked=Array.from($('sp-f-files')?.files||[]);
+  if(M.passwordHit(pwTexts(draft))
+     &&!confirm('비밀번호처럼 보이는 내용이 있어요. 로그인 정보는 적지 말고 보관 위치만 적어 주세요. 그래도 올릴까요?'))return;
   setBusy(true);formError('');
   let row=null;
   try{
-   row=await api.create(draft);const failed=[];
+   row=await api.create(draft,{nowMs:now(),fileCount:picked.length});const failed=[];
    for(const f of picked){try{await api.uploadFile(row.id,f,'request');}catch(e){failed.push(f.name);}}
    closeForm();state.tab='mine';state.selected=row.id;state.pending=null;state.detailError='';
    state.detailNote=failed.length?`요청은 올라갔고, ${failed.join(', ')} 파일은 올리지 못했어요. 아래 첨부에서 다시 올려 주세요.`:'요청을 올렸어요. 슬랙에도 곧 알림이 가요.';
@@ -430,6 +492,8 @@ function mountTab({document,client,onMessage=()=>{},now=()=>Date.now(),confirm=m
    if(act==='new')return openNew();
    if(act==='refresh')return reload();
    if(act==='close-detail'){if(!state.busy)closeDetail();return;}
+   if(act==='fill-orders')return fillOrders();
+   if(act==='copy-flex')return copyFlex();
    if(act==='close-form'){if(!state.busy)closeForm();return;}
    if(act==='pending-cancel'){state.pending=null;state.detailError='';drawDetail();return;}
    if(act==='edit-summary')return openEdit();
@@ -442,7 +506,11 @@ function mountTab({document,client,onMessage=()=>{},now=()=>Date.now(),confirm=m
   if((el=at('[data-comment-del]')))return deleteComment(el.dataset.commentDel);
   if((el=at('[data-open]')))return openDetail(el.dataset.open);
  }
- function onChange(e){if(e.target?.dataset?.act==='file')return uploadFile(e.target);}
+ function onChange(e){
+  if(e.target?.dataset?.act==='file')return uploadFile(e.target);
+  const n=String(e.target?.name||'');
+  if(n==='type_code'||['d.tax_kind','d.issue_kind','d.action','d.seal_method','d.sub_kind'].includes(n)||n==='due_date')return redrawForm();
+ }
  function onInput(e){
   if(e.target?.id==='sp-search'){state.q=e.target.value;drawList();return;}
   if(e.target?.id==='sp-comment-body')state.commentDraft=e.target.value;
@@ -494,5 +562,5 @@ function mountTab({document,client,onMessage=()=>{},now=()=>Date.now(),confirm=m
  return {show,hide,reload,openRequest,state,changeStatus:chooseStatus,openDetail};
 }
 
-return {createApi,renderTabs,renderList,renderDetail,renderForm,mountTab};
+return {createApi,renderTabs,renderList,renderDetail,renderForm,readDraft,mountTab};
 });
