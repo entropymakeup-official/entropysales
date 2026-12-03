@@ -1,0 +1,127 @@
+const {test}=require('node:test');const assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const {PGlite}=require('@electric-sql/pglite');
+const C=require('../tools/kr-b2c-core.cjs');
+const I=require('../tools/kr-b2c-import.cjs');
+const M=require('../kr-b2c-model.js');
+const Page=require('../kr-b2c.js');
+
+const HEAD=['관리번호','판매처','주문번호','상태','CS','사은품여부','상품코드','바코드','판매처 상품코드','상품명','옵션명','판매처 상품명','판매처 옵션','주문수량','상품수량','판매가','정산금액','주문일','발주일','배송일','주문상세번호','취소일','상품별판매금액','상품별정산금액','환불액','교환일','상품관리번호','배송후교환_관리번호','복사_관리번호','주문타입','결제금액','판매처코드','원본파일명'];
+const base={'상태':'배송','CS':'정상','사은품여부':'0','상품코드':'00076','바코드':'8809908690571 ','상품명':'브로우','주문수량':'1','상품수량':'1','판매가':'21000','정산금액':'20370','주문일':'2026-11-26','발주일':'2026-11-27','배송일':'2026-11-27 16:43:06','상품별판매금액':'21,000','상품별정산금액':'20370','환불액':'0','주문타입':'발주','결제금액':'13329','판매처코드':'10072','판매처':'자사몰_엔트로피메이크업'};
+const mk=o=>HEAD.map(h=>({...base,...o})[h]??'');
+// 이지어드민 HTML 형식 다운로드(앞에 meta·style, 그다음 표)
+const html=rows=>Buffer.from(`<meta http-equiv='Content-Type' content='text/html; charset=utf-8'>\n<html><body><style>.x{}</style><table>${[HEAD,...rows].map(r=>'<tr>'+r.map(c=>`<td>${c}</td>`).join('')+'</tr>').join('')}</table></body></html>`,'utf8');
+
+test('ezadmin file: HTML format read, columns mapped, bad rows reported',()=>{
+ const buf=html([mk({'관리번호':'1','상품관리번호':'11','주문번호':'A-1'}),mk({'관리번호':'2','상품관리번호':'21','주문번호':'A-2','상태':'접수','배송일':'3 일 지연','CS':'배송전 전체 취소'}),
+  mk({'관리번호':'3','상품관리번호':'31','주문번호':'A-3','상품별판매금액':'2147483647'}),mk({'관리번호':'1','상품관리번호':'11','주문번호':'A-1'})]);
+ const n=C.normalize(C.readSheet(buf));
+ assert.equal(n.lines.length,2);
+ assert.deepEqual(n.errors.map(e=>[e.row,e.message]),[[4,'금액 이상값(1억 원 초과)'],[5,'같은 관리번호·상품관리번호 중복']]);
+ const [a,b]=n.lines;
+ assert.equal(a.sale_amount,21000,'쉼표 제거');assert.equal(a.barcode,'8809908690571','공백 제거');assert.equal(a.product_code,'00076','앞자리 0 유지');
+ assert.equal(a.shipped_at,'2026-11-27 16:43:06');assert.equal(b.shipped_at,null,'배송 전 글자는 비움');
+ assert.equal('결제금액' in a,false);assert.deepEqual(n.sellers,{'10072':'자사몰_엔트로피메이크업'});
+ assert.deepEqual(C.checkCoverage(n.lines,{basis:'collected',start:'2026-11-27',end:'2026-11-30'}),[]);
+ assert.deepEqual(C.checkCoverage(n.lines,{basis:'shipped',start:'2026-11-27',end:'2026-11-30'}),['2/21'],'배송일 기준이면 미배송 행은 기간 밖');
+ assert.throws(()=>C.normalize([HEAD.filter(h=>h!=='환불액')]),/MISSING_COLUMN:환불액/);
+ const ch=C.planChunks({lines:new Array(3001).fill(a),fileSha:'f'.repeat(64),fileName:'x.xls',basis:'collected',start:'2026-11-01',end:'2026-11-30'});
+ assert.deepEqual(ch.map(c=>[c.chunk_no,c.chunk_count,c.lines.length]),[[1,3,1500],[2,3,1500],[3,3,1]]);
+});
+
+async function db(){
+ const d=new PGlite();
+ await d.exec(`create role anon;create role authenticated;create schema auth;create schema erp;
+  create function auth.uid() returns uuid language sql as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
+  create function auth.jwt() returns jsonb language sql stable as $$select coalesce(nullif(current_setting('request.jwt.claims',true),''),'{}')::jsonb$$;
+  grant usage on schema auth to authenticated;grant execute on function auth.jwt(),auth.uid() to authenticated;
+  create table erp.b2c_sync_keys(key_hash text primary key,is_active boolean not null default true);
+  create function erp.b2c_sync_key_ok(p_key text) returns boolean language sql stable security definer set search_path='' as $$
+   select coalesce(length(p_key) between 32 and 200,false) and exists(select 1 from erp.b2c_sync_keys k where k.is_active and k.key_hash=encode(sha256(convert_to(p_key,'UTF8')),'hex'));$$;`);
+ await d.exec(fs.readFileSync(path.join(__dirname,'../sql/kr-b2c.sql'),'utf8'));
+ return d;
+}
+const KEY='k'.repeat(48),hash=crypto.createHash('sha256').update(KEY).digest('hex');
+const line=(o={})=>({manage_no:'1',product_manage_no:'11',seller_code:'10072',seller_name:'자사몰_엔트로피메이크업',order_number:'A-1',order_detail_number:'',status_text:'배송',cs_text:'정상',is_gift:false,product_code:'P1',barcode:'',product_name:'브로우',option_name:'',order_type:'발주',order_qty:1,product_qty:1,sale_amount:21000,settle_amount:20000,refund_amount:0,ordered_on:'2026-11-02',collected_on:'2026-11-02',shipped_at:'2026-11-03 10:00:00',canceled_on:null,exchanged_on:null,...o});
+const input=(lines,sha='a',o={})=>({source_file_name:'t.xls',source_sha256:sha.repeat(64).slice(0,64),chunk_no:1,chunk_count:1,basis:'collected',coverage_start_on:'2026-11-01',coverage_end_on:'2026-11-30',lines,...o});
+
+test('kr_b2c_ingest: key required, upsert with change history, new sellers unclassified; get_kr_b2c_sales aggregates by order date',async()=>{
+ const d=await db();
+ try{
+  const ingest=(p,key=KEY)=>d.query('select public.kr_b2c_ingest($1,$2::jsonb) r',[key,JSON.stringify(p)]).then(x=>x.rows[0].r);
+  await d.query('insert into erp.b2c_sync_keys(key_hash) values($1)',[hash]);
+  await d.exec('set role anon');
+  await assert.rejects(()=>ingest(input([line()]),'x'.repeat(48)),/열쇠/);
+  const first=await ingest(input([
+   line(),
+   line({manage_no:'1',product_manage_no:'12',product_code:'P2',product_name:'틴트',sale_amount:9000,product_qty:2}),
+   line({manage_no:'2',product_manage_no:'21',order_number:'A-2',cs_text:'배송전 전체 취소',sale_amount:5000}),
+   line({manage_no:'3',product_manage_no:'31',order_number:'A-3',sale_amount:0,is_gift:true}),
+   line({manage_no:'4',product_manage_no:'41',order_number:'S-1',seller_code:'10999',seller_name:'시딩(엔트로피)',sale_amount:0}),
+   line({manage_no:'5',product_manage_no:'51',order_number:'Z-1',seller_code:'10031',seller_name:'지그재그',ordered_on:'2026-11-05',collected_on:'2026-11-05',sale_amount:30000,refund_amount:30000}),
+  ]));
+  assert.deepEqual(first,{replayed:false,new:6,changed:0,same:0,new_sellers:1});
+  assert.equal((await ingest(input([line()]))).replayed,true,'같은 원본·묶음은 다시 반영하지 않음');
+  const second=await ingest(input([line({status_text:'배송',sale_amount:20000}),line({manage_no:'1',product_manage_no:'12',product_code:'P2',product_name:'틴트',sale_amount:9000,product_qty:2})],'b'));
+  assert.deepEqual(second,{replayed:false,new:0,changed:1,same:1,new_sellers:0});
+  await assert.rejects(()=>ingest(input([line({collected_on:'2026-12-01'})],'c')),/기간 밖/);
+  await assert.rejects(()=>ingest(input([line()],'d',{coverage_end_on:'2099-01-01'})),/기간/);
+  await assert.rejects(()=>ingest(input([line({sale_amount:'1e5'})],'e')),/상품행/);
+  await d.exec('reset role');
+  const ch=(await d.query('select before_record->>\'sale_amount\' b,after_record->>\'sale_amount\' a from erp.kr_b2c_order_line_changes')).rows;
+  assert.deepEqual(ch,[{b:'21000',a:'20000'}]);
+  const rev=(await d.query('select revision from erp.kr_b2c_order_lines where manage_no=1 and product_manage_no=11')).rows[0].revision;assert.equal(rev,2);
+  const seller=(await d.query("select type_code,seller_name from erp.kr_b2c_sellers where seller_code='10999'")).rows[0];assert.deepEqual(seller,{type_code:null,seller_name:'시딩(엔트로피)'});
+  const call=()=>d.query("select public.get_kr_b2c_sales('2026-11-01','2026-11-30') r").then(x=>x.rows[0].r);
+  await d.exec('set role anon');await assert.rejects(call,/permission denied/);
+  await d.exec('reset role');
+  await d.query("select set_config('request.jwt.claim.sub',$1,false),set_config('request.jwt.claims',$2,false)",['00000000-0000-0000-0000-000000000001',JSON.stringify({email:'someone@example.com'})]);
+  await d.exec('set role authenticated');await assert.rejects(call,/Unauthorized/);
+  await d.exec('reset role');await d.query("select set_config('request.jwt.claims',$1,false)",[JSON.stringify({email:'member@entropymakeup.com'})]);await d.exec('set role authenticated');
+  const r=await call();
+  assert.deepEqual(r.coverage,[{start:'2026-11-01',end:'2026-11-30'}]);
+  const own=r.daily.find(x=>x.s==='10072');
+  assert.deepEqual([Number(own.rev),own.orders,own.zero,own.canceled,Number(own.units)],[29000,1,1,1,4],'A-1 = 20000+9000(수량 1+2), A-3은 0원 사은품(수량 1), A-2는 취소');
+  const zz=r.daily.find(x=>x.s==='10031');assert.equal(Number(zz.refund),30000);
+  assert.deepEqual(r.products.filter(p=>p.s==='10072').map(p=>[p.code,Number(p.rev)]),[['P2',9000],['P1',20000]].sort((a,b)=>b[1]-a[1]));
+
+  // 화면 계산: 미분류(시딩)는 합계 제외, 순매출 = 매출 − 환불
+  const s=M.summarize(r,'ALL','month');
+  assert.deepEqual(s.included.map(x=>x.code),['10031','10072']);
+  assert.equal(s.total.rev,59000);assert.equal(s.total.net,29000);assert.equal(s.total.orders,2);assert.equal(s.total.aov,29500);
+  assert.deepEqual(s.excluded.map(x=>[x.name,x.typeLabel]),[['시딩(엔트로피)','미분류']]);
+  assert.equal(M.summarize(r,'BRAND:모란디파크','month').included.length,0);
+  assert.deepEqual(M.summarize(r,'SELLER:10999','month').included.map(x=>x.code),['10999'],'판매처 하나만 보면 유형과 상관없이 보여 줌');
+  assert.equal(s.products[0].code,'P1');
+  const out=Page.render(r,'ALL','month').html;
+  assert.match(out,/합계 제외/);assert.match(out,/59,000원/);assert.match(out,/주문일 기준 관리 실적/);
+ }finally{await d.close();}
+});
+
+test('model: default range, coverage warning, escaping',()=>{
+ assert.deepEqual(M.defaultRange([{start:'2026-11-01',end:'2026-11-30'}]),{start:'2026-11-01',end:'2026-11-30'},'적재 시작일보다 앞으로 가지 않음');
+ assert.deepEqual(M.defaultRange([{start:'2025-01-01',end:'2025-06-30'},{start:'2025-07-01',end:'2026-11-30'}]),{start:'2025-12-01',end:'2026-11-30'});
+ assert.equal(M.defaultRange([]),null);
+ const data={range:{start:'2026-10-01',end:'2026-11-30'},coverage:[{start:'2026-11-01',end:'2026-11-30'}],sellers:[{code:'1',name:'<b>x',brand:'엔트로피',type:'A'}],
+  daily:[{d:'2026-11-02',s:'1',rev:1000,refund:0,units:1,orders:1,zero:0,canceled:0}],products:[{s:'1',code:'<i>',name:'"n"',rev:1000,units:1,orders:1}]};
+ const out=Page.render(data,'ALL','week').html;
+ assert.match(out,/적재 기간\(2026-11-01 ~ 2026-11-30\) 밖/);assert.doesNotMatch(out,/<b>x|<i>/);
+ assert.equal(M.won(-1234567),'-1,234,567원');
+ assert.deepEqual(M.buckets('2026-11-01','2026-11-03','day').map(b=>b.key),['2026-11-01','2026-11-02','2026-11-03']);
+});
+
+test('import CLI: refuses files with bad rows or rows outside the range, dry-run writes nothing',async()=>{
+ const dir=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'krb2c-'));
+ try{
+  const f=path.join(dir,'a.xls');fs.writeFileSync(f,html([mk({'관리번호':'1','상품관리번호':'11','주문번호':'A-1'})]));
+  const out=[];const r=await I.run({file:f,basis:'collected',start:'2026-11-01',end:'2026-11-30',dryRun:true,out:m=>out.push(m)});
+  assert.equal(r.status,'dry-run');assert.match(out.join('\n'),/자사몰_엔트로피메이크업: 1행, 판매금액\(취소 제외\) 21,000원/);
+  await assert.rejects(()=>I.run({file:f,basis:'collected',start:'2026-11-28',end:'2026-11-30',dryRun:true,out:()=>{}}),/기간\(2026-11-28~2026-11-30\) 밖의 행 1개/);
+  let called=false;
+  const fetch=async(url,opt)=>{called=true;const body=JSON.parse(opt.body);assert.equal(body.p_key,'K'.repeat(40));assert.equal(body.p_input.lines.length,1);return {ok:true,text:async()=>JSON.stringify({replayed:false,new:1,changed:0,same:0,new_sellers:0})};};
+  fs.writeFileSync(path.join(dir,'config.json'),JSON.stringify({supabase:{anonKey:'anon'},secretsFile:'x'}));
+  const r2=await I.run({file:f,basis:'collected',start:'2026-11-01',end:'2026-11-30',dir,fetch,dpapi:()=>({SYNC_KEY:'K'.repeat(40)}),out:()=>{}});
+  assert.equal(called,true);assert.equal(r2.new,1);
+  assert.throws(()=>I.parseArgs(['a.xls','--basis','collected']),/사용/);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
