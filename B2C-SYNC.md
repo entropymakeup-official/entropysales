@@ -14,7 +14,8 @@
 
 - 설정 폴더: `%USERPROFILE%\.entropy-b2c-sync\` (`config.json`, `secrets.dpapi.xml`, 본인만 읽기). 저장소에는 비밀값을 두지 않는다.
 - 비밀값은 Windows DPAPI로 저장한다: `node tools/b2c-sync-set-keys.cjs <이름>` (숨김 입력).
-  - `AMAZON_ENTROPY_US_REFRESH_TOKEN`, `AMAZON_ENTROPY_US_CLIENT_SECRET`, `AMAZON_ENTROPY_US_CLIENT_ID`, `SHOPIFY_ACCESS_TOKEN`
+  - `AMAZON_ENTROPY_US_REFRESH_TOKEN`, `AMAZON_ENTROPY_US_CLIENT_SECRET`, `AMAZON_ENTROPY_US_CLIENT_ID`
+  - `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET` (Dev Dashboard 앱, 24시간 토큰을 실행 때마다 받음) 또는 예전 관리자 앱의 `SHOPIFY_ACCESS_TOKEN`
 - DB 쓰기는 anon 키 + 전용 열쇠(해시만 `erp.b2c_sync_keys`에 저장)로만 가능하다.
 
 ## 손으로 돌리기
@@ -29,4 +30,4 @@ node tools/b2c-sync.cjs --channel AMAZON
 ## 주의
 
 - 아마존 LWA client secret은 주기적으로 교체해야 한다. Solution Provider Portal 첫 화면의 앱 줄 "LWA 자격 증명 → 보기"에 교체 마감일이 나온다. 마감이 지나면 SP-API가 403을 돌려준다. 새 값은 `set-keys AMAZON_ENTROPY_US_CLIENT_SECRET`로 저장한다.
-- 쇼피파이는 사용자 정의 앱(read_orders) 토큰과 `config.json`의 `shopify.shop`, `enabled:true`가 있어야 돈다.
+- 쇼피파이는 관리자 화면에서 새 사용자 정의 앱을 더 만들 수 없다. Dev Dashboard에서 앱을 만들고 `read_orders`(60일 넘는 주문은 `read_all_orders`) 범위로 버전을 내고 가게에 설치한 뒤, Client ID·secret을 저장한다. `config.json`의 `shopify.shop`(xxx.myshopify.com)과 `enabled:true`가 있어야 돈다.
