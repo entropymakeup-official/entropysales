@@ -25,6 +25,11 @@ test('ezadmin file: HTML format read, columns mapped, bad rows reported',()=>{
  assert.deepEqual(C.checkCoverage(n.lines,{basis:'collected',start:'2026-11-27',end:'2026-11-30'}),[]);
  assert.deepEqual(C.checkCoverage(n.lines,{basis:'shipped',start:'2026-11-27',end:'2026-11-30'}),['2/21'],'배송일 기준이면 미배송 행은 기간 밖');
  assert.throws(()=>C.normalize([HEAD.filter(h=>h!=='환불액')]),/MISSING_COLUMN:환불액/);
+ const s=C.normalize(C.readSheet(buf),{skipAbnormal:true});
+ assert.equal(s.lines.length,2);assert.deepEqual(s.skipped.map(k=>[k.row,k.manage_no,k.sale_amount]),[[4,'3',2147483647]],'이상 금액 행만 빼고 나머지는 그대로');
+ assert.deepEqual(s.errors.map(e=>e.message),['같은 관리번호·상품관리번호 중복'],'중복은 여전히 오류');
+ const manual=C.normalize(C.readSheet(html([mk({'관리번호':'9','상품관리번호':'91','주문번호':'S-1','주문일':'','발주일':'2026-09-11','판매처':'시딩(엔트로피)','판매처코드':'10201'})])));
+ assert.equal(manual.errors.length,0);assert.equal(manual.lines[0].ordered_on,'2026-09-11','주문일이 비면 발주일');assert.equal(manual.lines[0].ordered_on_from_collected,true);
  const ch=C.planChunks({lines:new Array(3001).fill(a),fileSha:'f'.repeat(64),fileName:'x.xls',basis:'collected',start:'2026-11-01',end:'2026-11-30'});
  assert.deepEqual(ch.map(c=>[c.chunk_no,c.chunk_count,c.lines.length]),[[1,3,1500],[2,3,1500],[3,3,1]]);
 });
