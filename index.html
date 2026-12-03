@@ -116,7 +116,6 @@
     <div class="ni" onclick="go('support')" id="nav-support"><i class="ti ti-briefcase"></i>경영지원</div>
     <div class="ns">거래처</div>
     <div class="ni" onclick="go('customers')" id="nav-customers"><i class="ti ti-building-store"></i>거래처 마스터</div>
-    <div class="ni" onclick="go('contacts')" id="nav-contacts"><i class="ti ti-address-book"></i>거래처 연락처</div>
     <div class="ni" onclick="go('contracts')" id="nav-contracts"><i class="ti ti-file-text"></i>계약서</div>
     <div class="ns" hidden style="display:none">일정</div>
     <div class="ni" hidden style="display:none" onclick="go('calendar')" id="nav-calendar"><i class="ti ti-calendar"></i>달력</div>
@@ -698,10 +697,6 @@
 <script src="live-inventory.js?v=20260911-evidence-amount-1"></script>
     <link rel="stylesheet" href="contracts.css?v=20260917-renewal-2">
     <script src="contracts.js?v=20260917-renewal-2"></script>
-<link rel="stylesheet" href="contacts.css?v=20260917-contacts-1">
-<link rel="stylesheet" href="contacts-import.css?v=20260917-contacts-1">
-<script src="contacts.js?v=20260917-contacts-1"></script>
-<script src="contacts-import.js?v=20260917-contacts-1"></script>
 <link rel="stylesheet" href="team-tasks.css?v=20261020-team-tasks-14">
 <script src="team-tasks.js?v=20261020-team-tasks-14"></script>
 <link rel="stylesheet" href="logistics.css?v=20261123-standalone-1">
@@ -714,7 +709,7 @@
 <script src="us-b2c.js?v=20261202-b2c-tabs-1"></script>
 <link rel="stylesheet" href="product-master.css?v=20260929-2">
 <script src="product-master.js?v=20260929-2"></script>
-  <script src="app.js?v=292cddfcee57"></script>
+  <script src="app.js?v=0e78ba8e20ba"></script>
 <script>globalThis.productMaster=ProductMaster.mount({document,client:sb});</script>
 <script>globalThis.teamTasks=TeamTasks.mount({document,sb,onMessage:message=>toast(message),collectorUrl:'https://claude.ai/artifact/2gimm24MrCNiNVf8cFXLss',routineUrl:'team-tasks-routine.txt?v=20261020-team-tasks-14'});</script>
 <script>globalThis.logistics=LogisticsPage.mountTab({document,client:sb,onMessage:m=>toast(m),pageUrl:'logistics.html'});</script>
