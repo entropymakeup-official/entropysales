@@ -132,3 +132,20 @@ test('runner: dry-run writes a local summary only; real run sends chunks and rep
  assert.equal(failed.status,'error');process.exitCode=0;
  assert.equal(calls.filter(c=>c.url.endsWith('b2c_sync_report')).at(-1).body.p_status,'error');
 });
+
+test('shopify client: Dev Dashboard app gets a client-credentials token once, then queries orders',async()=>{
+ const calls=[];
+ const fetch=async(url,opt)=>{calls.push({url,opt});
+  if(url.endsWith('/admin/oauth/access_token'))return {ok:true,status:200,text:async()=>JSON.stringify({access_token:'tok-1',expires_in:86399})};
+  const page=calls.filter(c=>c.url.endsWith('graphql.json')).length;
+  return {ok:true,status:200,text:async()=>JSON.stringify({data:{orders:{pageInfo:{hasNextPage:page<2,endCursor:'c'+page},nodes:[{name:'#'+page,lineItems:{nodes:[]}}]}}})};};
+ const config={shopify:{shop:'demo-shop.myshopify.com',apiVersion:'2025-10'}};
+ const client=S.shopifyClient({config,secrets:{SHOPIFY_CLIENT_ID:'id',SHOPIFY_CLIENT_SECRET:'sec'},fetch});
+ const orders=await client.orders('2026-10-01','2026-10-02');
+ assert.equal(orders.length,2);
+ const tok=calls.filter(c=>c.url.endsWith('/admin/oauth/access_token'));
+ assert.equal(tok.length,1);
+ assert.equal(new URLSearchParams(tok[0].opt.body).get('grant_type'),'client_credentials');
+ assert.ok(calls.filter(c=>c.url.endsWith('graphql.json')).every(c=>c.opt.headers['X-Shopify-Access-Token']==='tok-1'));
+ assert.throws(()=>S.shopifyClient({config,secrets:{},fetch}),/저장돼 있지 않아요/);
+});

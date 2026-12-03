@@ -267,6 +267,7 @@ function go(page){
   if(page!=='logistics')globalThis.logistics?.hide();
   if(page!=='support')globalThis.supportRequests?.hide();
   if(!B2C_PAGES[page])globalThis.usB2c?.hide();
+  if(page!=='kr-b2c')globalThis.krB2c?.hide();
   globalThis.invoiceSheetStatus?.show(page);
   if(page==='inventory'){
     globalThis.inventoryHistory?.hide();
@@ -283,6 +284,7 @@ function go(page){
   if(page==='tasks'){document.getElementById('page-title').textContent='업무 목록';globalThis.teamTasks?.show();return;}
   if(page==='logistics'){document.getElementById('page-title').textContent='물류 요청';globalThis.logistics?.show();return;}
   if(page==='support'){document.getElementById('page-title').textContent='경영지원';globalThis.supportRequests?.show();return;}
+  if(page==='kr-b2c'){document.getElementById('page-title').textContent='국내 B2C · 관리 실적';globalThis.krB2c?.show();return;}
   if(B2C_PAGES[page]){const b=B2C_PAGES[page];document.getElementById('page-title').textContent='글로벌 B2C · '+b.title;globalThis.usB2c?.show(b.channel);return;}
   ({dash:renderDash,upload:renderUpload,invoices:renderInvoices,raw:renderRaw,monthly:renderMonthly,forecast:renderForecast,tax:renderTax,consign:renderConsignPage,customers:renderCustomers,contracts:renderContracts,docs:renderDocs,products:renderProducts,calendar:renderCalendar,custanalysis:renderCustAnalysis,productanalysis:renderProductAnalysis})[page]?.();
 }

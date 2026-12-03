@@ -3,10 +3,10 @@
 // 글로벌 B2C 자동 업데이트 비밀값을 이 PC의 Windows 사용자 암호화 저장소(DPAPI) 파일에 넣는다.
 // 값은 화면에 보이지 않게 입력받고, 채팅·저장소·로그에 남기지 않는다.
 // 쓰는 법(저장소 폴더에서): node tools/b2c-sync-set-keys.cjs <이름>
-//  이름: SHOPIFY_ACCESS_TOKEN | AMAZON_ENTROPY_US_REFRESH_TOKEN | AMAZON_ENTROPY_US_CLIENT_ID | AMAZON_ENTROPY_US_CLIENT_SECRET
+//  이름: SHOPIFY_CLIENT_ID | SHOPIFY_CLIENT_SECRET | SHOPIFY_ACCESS_TOKEN | AMAZON_ENTROPY_US_REFRESH_TOKEN | AMAZON_ENTROPY_US_CLIENT_ID | AMAZON_ENTROPY_US_CLIENT_SECRET
 const readline=require('node:readline'),{execFileSync}=require('node:child_process');
 const S=require('./b2c-sync.cjs');
-const NAMES=['SHOPIFY_ACCESS_TOKEN','AMAZON_ENTROPY_US_REFRESH_TOKEN','AMAZON_ENTROPY_US_CLIENT_ID','AMAZON_ENTROPY_US_CLIENT_SECRET'];
+const NAMES=['SHOPIFY_CLIENT_ID','SHOPIFY_CLIENT_SECRET','SHOPIFY_ACCESS_TOKEN','AMAZON_ENTROPY_US_REFRESH_TOKEN','AMAZON_ENTROPY_US_CLIENT_ID','AMAZON_ENTROPY_US_CLIENT_SECRET'];
 
 function askHidden(q){
  return new Promise(res=>{

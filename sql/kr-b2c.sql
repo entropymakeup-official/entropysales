@@ -1,0 +1,218 @@
+-- 국내 B2C 1단계: 판매처 분류표 + 이지어드민 주문 상품행 + 관리 실적 조회.
+-- 설계: docs/superpowers/specs/2026-12-03-domestic-b2c-revenue-recognition-design.md (1·3·6절). 결산(출고일·정산 대사)은 2단계.
+-- 쓰기는 tools/kr-b2c-import.cjs가 anon 키 + 글로벌 B2C와 같은 전용 열쇠(erp.b2c_sync_keys, 해시만 저장)로 kr_b2c_ingest만 부른다.
+-- 이 레포는 공개다. 수수료율·거래 조건은 여기에 넣지 않는다(2단계에서 DB에만 둔다).
+begin;
+
+-- 판매처 분류표. 유형: A 위탁판매, B 공구·라이브, C 판매분 정산, D 사입·직매입, N 비매출, X 해외. 유형이 비면 '미분류'.
+-- 관리 실적 합계에는 A·B만 넣는다. C·D는 매출 근거가 마감자료·계산서라 이지어드민 행은 참고로만 보여 준다.
+create table if not exists erp.kr_b2c_sellers (
+ seller_code text primary key check (seller_code ~ '^[0-9]{1,10}$'),
+ seller_name text not null check (length(seller_name) between 1 and 100),
+ brand_text text check (brand_text is null or length(brand_text) <= 40),
+ type_code text check (type_code is null or type_code in ('A','B','C','D','N','X')),
+ is_dormant boolean not null default false,
+ note_text text not null default '' check (length(note_text) <= 300),
+ updated_at timestamptz not null default now()
+);
+
+-- 받은 원본 파일(묶음 단위). basis: collected = 이지어드민 발주일(수집일) 기준 다운로드, shipped = 배송일 기준 다운로드.
+-- 관리 실적의 적재 기간은 collected 파일의 기간으로 정한다.
+create table if not exists erp.kr_b2c_import_files (
+ import_file_id bigint generated always as identity primary key,
+ source_file_name text not null check (length(source_file_name) between 1 and 200),
+ source_sha256 text not null check (source_sha256 ~ '^[0-9a-f]{64}$'),
+ chunk_no integer not null check (chunk_no between 1 and 1000),
+ chunk_count integer not null check (chunk_count between 1 and 1000 and chunk_no <= chunk_count),
+ basis_code text not null check (basis_code in ('collected','shipped')),
+ coverage_start_on date not null,
+ coverage_end_on date not null check (coverage_end_on >= coverage_start_on),
+ row_count integer not null,
+ new_count integer not null default 0,
+ changed_count integer not null default 0,
+ loaded_at timestamptz not null default now(),
+ unique (source_sha256, chunk_no)
+);
+
+-- 이지어드민 상품행(관리번호 + 상품관리번호). 다시 받으면 최신 값으로 덮고, 바뀐 행은 이전 값을 kr_b2c_order_line_changes에 남긴다.
+-- 결제금액(주문 단위로 행마다 반복)은 받지 않는다. 금액은 원 단위 정수.
+create table if not exists erp.kr_b2c_order_lines (
+ manage_no bigint not null,
+ product_manage_no bigint not null,
+ seller_code text not null references erp.kr_b2c_sellers(seller_code),
+ order_number text not null,
+ order_detail_number text not null default '',
+ status_text text not null,
+ cs_text text not null default '',
+ is_gift boolean not null default false,
+ product_code text not null default '',
+ barcode text not null default '',
+ product_name text not null default '',
+ option_name text not null default '',
+ order_type text not null default '',
+ order_qty integer not null,
+ product_qty integer not null,
+ sale_amount bigint not null,
+ settle_amount bigint not null,
+ refund_amount bigint not null,
+ ordered_on date not null,
+ collected_on date not null,
+ shipped_at timestamp,
+ canceled_on date,
+ exchanged_on date,
+ first_import_file_id bigint not null references erp.kr_b2c_import_files(import_file_id),
+ last_import_file_id bigint not null references erp.kr_b2c_import_files(import_file_id),
+ revision integer not null default 1,
+ updated_at timestamptz not null default now(),
+ primary key (manage_no, product_manage_no)
+);
+create index if not exists kr_b2c_order_lines_ordered_idx on erp.kr_b2c_order_lines(ordered_on, seller_code);
+
+create table if not exists erp.kr_b2c_order_line_changes (
+ change_id bigint generated always as identity primary key,
+ manage_no bigint not null,
+ product_manage_no bigint not null,
+ import_file_id bigint not null references erp.kr_b2c_import_files(import_file_id),
+ before_record jsonb not null,
+ after_record jsonb not null,
+ created_at timestamptz not null default now()
+);
+create index if not exists kr_b2c_order_line_changes_line_idx on erp.kr_b2c_order_line_changes(manage_no, product_manage_no);
+
+alter table erp.kr_b2c_sellers enable row level security;
+alter table erp.kr_b2c_import_files enable row level security;
+alter table erp.kr_b2c_order_lines enable row level security;
+alter table erp.kr_b2c_order_line_changes enable row level security;
+revoke all on erp.kr_b2c_sellers, erp.kr_b2c_import_files, erp.kr_b2c_order_lines, erp.kr_b2c_order_line_changes from public, anon, authenticated;
+
+-- 2026-11 원본에 나온 판매처 9곳. 유형·브랜드는 판매처 분류표 초안(2026-12-03) 기준이다. 다른 판매처는 적재 때 미분류로 들어온다.
+insert into erp.kr_b2c_sellers(seller_code,seller_name,brand_text,type_code,note_text) values
+ ('10012','29CM','엔트로피','A','분류표 초안 2026-12-03'),
+ ('10031','지그재그','엔트로피','A','분류표 초안 2026-12-03'),
+ ('10051','스마트스토어','엔트로피','A','분류표 초안 2026-12-03'),
+ ('10052','무신사','엔트로피','A','분류표 초안 2026-12-03'),
+ ('10053','쿠팡','엔트로피','A','분류표 초안 2026-12-03'),
+ ('10069','W컨셉','엔트로피','A','분류표 초안 2026-12-03'),
+ ('10072','자사몰_엔트로피메이크업','엔트로피','A','분류표 초안 2026-12-03'),
+ ('10151','스마트스토어_모란디파크','모란디파크','A','분류표 초안 2026-12-03'),
+ ('10172','자사몰_모란디파크','모란디파크','A','분류표 초안 2026-12-03')
+on conflict (seller_code) do nothing;
+
+create or replace function erp.kr_b2c_line_record(l erp.kr_b2c_order_lines) returns jsonb
+language sql immutable set search_path='' as $$
+ select jsonb_build_object('seller_code',l.seller_code,'order_number',l.order_number,'order_detail_number',l.order_detail_number,
+  'status_text',l.status_text,'cs_text',l.cs_text,'is_gift',l.is_gift,'product_code',l.product_code,'barcode',l.barcode,
+  'product_name',l.product_name,'option_name',l.option_name,'order_type',l.order_type,'order_qty',l.order_qty,'product_qty',l.product_qty,
+  'sale_amount',l.sale_amount,'settle_amount',l.settle_amount,'refund_amount',l.refund_amount,'ordered_on',l.ordered_on,
+  'collected_on',l.collected_on,'shipped_at',l.shipped_at,'canceled_on',l.canceled_on,'exchanged_on',l.exchanged_on);
+$$;
+
+-- 묶음 하나를 한 트랜잭션으로 반영한다. 같은 원본 해시·묶음 번호를 다시 보내면 아무것도 바꾸지 않는다(replayed).
+create or replace function public.kr_b2c_ingest(p_key text, p_input jsonb) returns jsonb
+language plpgsql security definer set search_path='' as $$
+declare fid bigint; l jsonb; cur erp.kr_b2c_order_lines%rowtype; nxt erp.kr_b2c_order_lines%rowtype;
+ n_new integer:=0; n_changed integer:=0; n_same integer:=0; cs date; ce date; basis text; d date; new_sellers integer:=0;
+begin
+ if not erp.b2c_sync_key_ok(p_key) then raise exception '자동 업데이트 열쇠가 맞지 않습니다.' using errcode='42501'; end if;
+ if jsonb_typeof(p_input) is distinct from 'object' or jsonb_typeof(p_input->'lines') is distinct from 'array' or jsonb_array_length(p_input->'lines')>3000 then raise exception '입력을 확인해 주세요.'; end if;
+ if coalesce(p_input->>'source_sha256','') !~ '^[0-9a-f]{64}$' or length(coalesce(p_input->>'source_file_name','')) not between 1 and 200 then raise exception '원본 정보를 확인해 주세요.'; end if;
+ basis:=p_input->>'basis'; cs:=(p_input->>'coverage_start_on')::date; ce:=(p_input->>'coverage_end_on')::date;
+ if basis not in ('collected','shipped') or cs is null or ce is null or cs>ce or ce>=(now() at time zone 'Asia/Seoul')::date then raise exception '자료 기간을 확인해 주세요(끝일은 어제까지).'; end if;
+ perform pg_advisory_xact_lock(26120302);
+ if exists(select 1 from erp.kr_b2c_import_files where source_sha256=p_input->>'source_sha256' and chunk_no=(p_input->>'chunk_no')::integer) then
+  return jsonb_build_object('replayed',true,'new',0,'changed',0,'same',0,'new_sellers',0);
+ end if;
+ insert into erp.kr_b2c_import_files(source_file_name,source_sha256,chunk_no,chunk_count,basis_code,coverage_start_on,coverage_end_on,row_count)
+  values(p_input->>'source_file_name',p_input->>'source_sha256',(p_input->>'chunk_no')::integer,(p_input->>'chunk_count')::integer,basis,cs,ce,jsonb_array_length(p_input->'lines'))
+  returning import_file_id into fid;
+ for l in select value from jsonb_array_elements(p_input->'lines') loop
+  if coalesce(l->>'manage_no','') !~ '^[0-9]{1,12}$' or coalesce(l->>'product_manage_no','') !~ '^[0-9]{1,12}$'
+   or coalesce(l->>'seller_code','') !~ '^[0-9]{1,10}$' or length(coalesce(l->>'seller_name','')) not between 1 and 100
+   or length(coalesce(l->>'order_number','')) not between 1 and 120 or length(coalesce(l->>'status_text','')) not between 1 and 40
+   or length(coalesce(l->>'product_name',''))>300 or length(coalesce(l->>'option_name',''))>300
+   or exists(select 1 from unnest(array['order_qty','product_qty','sale_amount','settle_amount','refund_amount']) k where coalesce(l->>k,'') !~ '^-?[0-9]{1,9}$')
+  then raise exception '상품행을 확인해 주세요: 관리번호 %',left(coalesce(l->>'manage_no',''),20); end if;
+  d:=case when basis='collected' then (l->>'collected_on')::date else (l->>'shipped_at')::timestamp::date end;
+  if d is null or d not between cs and ce then raise exception '자료 기간 밖의 행이 있습니다: 관리번호 %',l->>'manage_no'; end if;
+  insert into erp.kr_b2c_sellers(seller_code,seller_name) values(l->>'seller_code',l->>'seller_name') on conflict(seller_code) do nothing;
+  if found then new_sellers:=new_sellers+1; end if;
+  select * into cur from erp.kr_b2c_order_lines where manage_no=(l->>'manage_no')::bigint and product_manage_no=(l->>'product_manage_no')::bigint for update;
+  nxt:=null;
+  nxt.manage_no:=(l->>'manage_no')::bigint; nxt.product_manage_no:=(l->>'product_manage_no')::bigint; nxt.seller_code:=l->>'seller_code';
+  nxt.order_number:=l->>'order_number'; nxt.order_detail_number:=coalesce(l->>'order_detail_number',''); nxt.status_text:=l->>'status_text';
+  nxt.cs_text:=coalesce(l->>'cs_text',''); nxt.is_gift:=coalesce((l->>'is_gift')::boolean,false); nxt.product_code:=coalesce(l->>'product_code','');
+  nxt.barcode:=coalesce(l->>'barcode',''); nxt.product_name:=coalesce(l->>'product_name',''); nxt.option_name:=coalesce(l->>'option_name','');
+  nxt.order_type:=coalesce(l->>'order_type',''); nxt.order_qty:=(l->>'order_qty')::integer; nxt.product_qty:=(l->>'product_qty')::integer;
+  nxt.sale_amount:=(l->>'sale_amount')::bigint; nxt.settle_amount:=(l->>'settle_amount')::bigint; nxt.refund_amount:=(l->>'refund_amount')::bigint;
+  nxt.ordered_on:=(l->>'ordered_on')::date; nxt.collected_on:=(l->>'collected_on')::date; nxt.shipped_at:=(l->>'shipped_at')::timestamp;
+  nxt.canceled_on:=(l->>'canceled_on')::date; nxt.exchanged_on:=(l->>'exchanged_on')::date;
+  if nxt.ordered_on is null or nxt.collected_on is null then raise exception '주문일·발주일을 확인해 주세요: 관리번호 %',l->>'manage_no'; end if;
+  if cur.manage_no is null then
+   insert into erp.kr_b2c_order_lines(manage_no,product_manage_no,seller_code,order_number,order_detail_number,status_text,cs_text,is_gift,product_code,barcode,product_name,option_name,order_type,order_qty,product_qty,sale_amount,settle_amount,refund_amount,ordered_on,collected_on,shipped_at,canceled_on,exchanged_on,first_import_file_id,last_import_file_id)
+    values(nxt.manage_no,nxt.product_manage_no,nxt.seller_code,nxt.order_number,nxt.order_detail_number,nxt.status_text,nxt.cs_text,nxt.is_gift,nxt.product_code,nxt.barcode,nxt.product_name,nxt.option_name,nxt.order_type,nxt.order_qty,nxt.product_qty,nxt.sale_amount,nxt.settle_amount,nxt.refund_amount,nxt.ordered_on,nxt.collected_on,nxt.shipped_at,nxt.canceled_on,nxt.exchanged_on,fid,fid);
+   n_new:=n_new+1;
+  elsif erp.kr_b2c_line_record(cur) is distinct from erp.kr_b2c_line_record(nxt) then
+   insert into erp.kr_b2c_order_line_changes(manage_no,product_manage_no,import_file_id,before_record,after_record)
+    values(cur.manage_no,cur.product_manage_no,fid,erp.kr_b2c_line_record(cur),erp.kr_b2c_line_record(nxt));
+   update erp.kr_b2c_order_lines set seller_code=nxt.seller_code,order_number=nxt.order_number,order_detail_number=nxt.order_detail_number,status_text=nxt.status_text,
+    cs_text=nxt.cs_text,is_gift=nxt.is_gift,product_code=nxt.product_code,barcode=nxt.barcode,product_name=nxt.product_name,option_name=nxt.option_name,order_type=nxt.order_type,
+    order_qty=nxt.order_qty,product_qty=nxt.product_qty,sale_amount=nxt.sale_amount,settle_amount=nxt.settle_amount,refund_amount=nxt.refund_amount,ordered_on=nxt.ordered_on,
+    collected_on=nxt.collected_on,shipped_at=nxt.shipped_at,canceled_on=nxt.canceled_on,exchanged_on=nxt.exchanged_on,last_import_file_id=fid,revision=revision+1,updated_at=now()
+    where manage_no=cur.manage_no and product_manage_no=cur.product_manage_no;
+   n_changed:=n_changed+1;
+  else
+   update erp.kr_b2c_order_lines set last_import_file_id=fid where manage_no=cur.manage_no and product_manage_no=cur.product_manage_no;
+   n_same:=n_same+1;
+  end if;
+ end loop;
+ update erp.kr_b2c_import_files set new_count=n_new,changed_count=n_changed where import_file_id=fid;
+ return jsonb_build_object('replayed',false,'new',n_new,'changed',n_changed,'same',n_same,'new_sellers',new_sellers);
+end; $$;
+
+-- 관리 실적(주문일 기준) 조회. 취소 행 = CS에 '취소'가 들어간 행(배송전 전체·부분 취소). 환불은 환불액 합으로 따로 준다.
+create or replace function public.get_kr_b2c_sales(p_start date,p_end date)
+returns jsonb language plpgsql stable security definer set search_path='' as $$
+declare result jsonb;
+begin
+ if auth.uid() is null or not coalesce(
+  split_part(auth.jwt()->>'email','@',2)='entropymakeup.com'
+  or auth.jwt()->>'email'='entropyadmin@entropy.internal',false
+ ) then raise exception 'Unauthorized dashboard user' using errcode='42501'; end if;
+ if p_start is null or p_end is null or p_start>p_end then raise exception 'INVALID_RANGE'; end if;
+ if p_end-p_start>800 then raise exception 'RANGE_TOO_LONG'; end if;
+ with lines as (
+  select l.*, (l.cs_text like '%취소%') canceled from erp.kr_b2c_order_lines l where l.ordered_on between p_start and p_end
+ ), orders as (
+  select seller_code,ordered_on,order_number,
+   coalesce(sum(sale_amount) filter(where not canceled),0) rev,
+   coalesce(sum(refund_amount) filter(where not canceled),0) refund,
+   coalesce(sum(product_qty) filter(where not canceled),0) units,
+   bool_and(canceled) all_canceled
+  from lines group by seller_code,ordered_on,order_number
+ ), daily as (
+  select ordered_on d,seller_code s,sum(rev) rev,sum(refund) refund,sum(units) units,
+   count(*) filter(where not all_canceled and rev<>0) orders,
+   count(*) filter(where not all_canceled and rev=0) zero,
+   count(*) filter(where all_canceled) canceled
+  from orders group by ordered_on,seller_code
+ ), products as (
+  select seller_code s,coalesce(nullif(product_code,''),'(코드 없음)') code,max(product_name) name,
+   sum(sale_amount) rev,sum(product_qty) units,count(distinct order_number) orders
+  from lines where not canceled group by seller_code,coalesce(nullif(product_code,''),'(코드 없음)')
+ )
+ select jsonb_build_object(
+  'range',jsonb_build_object('start',p_start,'end',p_end),
+  'coverage',coalesce((select jsonb_agg(jsonb_build_object('start',s,'end',e) order by s) from (select distinct coverage_start_on s,coverage_end_on e from erp.kr_b2c_import_files where basis_code='collected') c),'[]'),
+  'loaded_at',(select max(loaded_at) from erp.kr_b2c_import_files),
+  'sellers',coalesce((select jsonb_agg(jsonb_build_object('code',seller_code,'name',seller_name,'brand',brand_text,'type',type_code,'dormant',is_dormant) order by seller_code) from erp.kr_b2c_sellers),'[]'),
+  'daily',coalesce((select jsonb_agg(jsonb_build_object('d',d,'s',s,'rev',rev,'refund',refund,'units',units,'orders',orders,'zero',zero,'canceled',canceled) order by d,s) from daily),'[]'),
+  'products',coalesce((select jsonb_agg(jsonb_build_object('s',s,'code',code,'name',name,'rev',rev,'units',units,'orders',orders) order by rev desc) from products),'[]')
+ ) into result;
+ return result;
+end $$;
+
+revoke all on function erp.kr_b2c_line_record(erp.kr_b2c_order_lines) from public, anon, authenticated;
+revoke all on function public.kr_b2c_ingest(text,jsonb), public.get_kr_b2c_sales(date,date) from public, anon, authenticated;
+grant execute on function public.kr_b2c_ingest(text,jsonb) to anon;
+grant execute on function public.get_kr_b2c_sales(date,date) to authenticated;
+commit;
