@@ -1,0 +1,32 @@
+# 글로벌 B2C 자동 업데이트
+
+아마존(미국)·쇼피파이 주문을 매일 운영 DB `erp` 스키마로 가져온다. 틱톡샵은 API 앱 심사 전까지 파일 업로드를 쓴다.
+
+## 흐름
+
+1. 사무실 PC 작업 스케줄러 `Entropy B2C Sync`가 매일 09:30에 `tools/b2c-sync.cjs`를 실행한다(`conhost --headless`).
+2. `b2c_sync_status`로 채널별 마지막 반영일을 읽고, 그 30일 전부터 어제(미국 태평양 시간)까지 다시 받는다. 비어 있던 기간은 최대 90일까지 채운다.
+3. 아마존은 SP-API 리포트 `GET_FLAT_FILE_ALL_ORDERS_DATA_BY_ORDER_DATE_GENERAL`, 쇼피파이는 Admin GraphQL `orders`를 쓴다.
+4. ERP 파일 가져오기와 같은 규칙으로 정리한 뒤 하루 단위로 끊어 `b2c_sync_ingest`로 넣는다. 바뀐 주문만 revision·이벤트(`auto-sync`)가 남고, 직접 고친 주문은 건너뛴다. 같은 내용은 다시 넣지 않는다.
+5. 결과는 `erp.b2c_sync_runs`와 `%USERPROFILE%\.entropy-b2c-sync\logs`에 남는다.
+
+## 설정과 비밀값
+
+- 설정 폴더: `%USERPROFILE%\.entropy-b2c-sync\` (`config.json`, `secrets.dpapi.xml`, 본인만 읽기). 저장소에는 비밀값을 두지 않는다.
+- 비밀값은 Windows DPAPI로 저장한다: `node tools/b2c-sync-set-keys.cjs <이름>` (숨김 입력).
+  - `AMAZON_ENTROPY_US_REFRESH_TOKEN`, `AMAZON_ENTROPY_US_CLIENT_SECRET`, `AMAZON_ENTROPY_US_CLIENT_ID`, `SHOPIFY_ACCESS_TOKEN`
+- DB 쓰기는 anon 키 + 전용 열쇠(해시만 `erp.b2c_sync_keys`에 저장)로만 가능하다.
+
+## 손으로 돌리기
+
+```
+node tools/b2c-sync.cjs --channel AMAZON --dry-run --start 2026-11-02 --end 2026-11-30
+node tools/b2c-sync.cjs --channel AMAZON
+```
+
+`--dry-run`은 DB에 쓰지 않고 설정 폴더에 날짜별 주문·취소·순매출 요약을 만든다.
+
+## 주의
+
+- 아마존 LWA client secret은 주기적으로 교체해야 한다. Solution Provider Portal 첫 화면의 앱 줄 "LWA 자격 증명 → 보기"에 교체 마감일이 나온다. 마감이 지나면 SP-API가 403을 돌려준다. 새 값은 `set-keys AMAZON_ENTROPY_US_CLIENT_SECRET`로 저장한다.
+- 쇼피파이는 사용자 정의 앱(read_orders) 토큰과 `config.json`의 `shopify.shop`, `enabled:true`가 있어야 돈다.
