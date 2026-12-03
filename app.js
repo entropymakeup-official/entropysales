@@ -35,9 +35,6 @@ const SURL = "https://qqmhxnwmasamkqsbnrvw.supabase.co";
 const SKEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFxbWh4bndtYXNhbWtxc2JucnZ3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODExNzEyMTgsImV4cCI6MjA5Njc0NzIxOH0.Un7Q3tOIIjalgaSFOyrgjMa-MuZ6GXhtt6DsVnE3Vy8";
 const sb = supabase.createClient(SURL, SKEY);
 const changeRequests=ChangeRequests.createClient({sb});
-globalThis.contactRegister=globalThis.Contacts?.mount({document,sb,client:changeRequests,getCustomers:()=>_customers,onMessage:message=>toast(message)});
-globalThis.contactImporter=globalThis.ContactsImport?.mount({document,phonebook:globalThis.contactRegister,getCustomers:()=>_customers,auth:sb.auth,onMessage:message=>toast(message)});
-globalThis.contactRegister?.setImporter(globalThis.contactImporter);
 globalThis.contractRegister=globalThis.Contracts?.mount({document,sb,client:changeRequests,getCustomers:()=>_customers,getDocuments:()=>_docs,
   openDocument:doc=>{const path=docStoragePath(doc);if(path)openStoredFile('documents',path);else toast('첨부된 원본 파일이 없습니다. 서류 관리에서 확인해 주세요.');},onMessage:message=>toast(message)});
 globalThis.invoiceAmounts=InvoiceAmounts.mount({document,client:changeRequests,auth:sb.auth,onMessage:message=>toast(message)});
@@ -262,7 +259,6 @@ function closeSidebar(){
 const B2C_PAGES={'b2c-amazon':{channel:'AMAZON',title:'Amazon'},'b2c-tiktok':{channel:'TIKTOK',title:'TikTok Shop'},'b2c-shopify':{channel:'SHOPIFY',title:'Shopify'}};
 function go(page){
   if(page!=='productmaster')globalThis.productMaster?.hide();
-  if(page!=='contacts'){globalThis.contactImporter?.close();globalThis.contactRegister?.hide();}
   if(page!=='contracts')globalThis.contractRegister?.hide();
   if(page!=='tasks')globalThis.teamTasks?.hide();
   if(page!=='logistics')globalThis.logistics?.hide();
@@ -278,14 +274,14 @@ function go(page){
   }
   document.querySelectorAll('.ni').forEach(el=>el.classList.remove('active'));
   const n=document.getElementById('nav-'+page);if(n)n.classList.add('active');
-  const titles={dash:'대시보드',upload:'파일 업로드 → 인보이스 생성',invoices:'인보이스',raw:'RAW 데이터',monthly:'월별 현황',forecast:'재고 포캐스팅',inventory:'실시간 재고',tax:'세금계산서',consign:'면세점 정산',customers:'거래처 마스터',contacts:'거래처 연락처',contracts:'계약서',docs:'서류 관리',products:'제품 목록',calendar:'달력',custanalysis:'업체별 분석',productanalysis:'제품별 분석'};
+  const titles={dash:'대시보드',upload:'파일 업로드 → 인보이스 생성',invoices:'인보이스',raw:'RAW 데이터',monthly:'월별 현황',forecast:'재고 포캐스팅',inventory:'실시간 재고',tax:'세금계산서',consign:'면세점 정산',customers:'거래처 마스터',contracts:'계약서',docs:'서류 관리',products:'제품 목록',calendar:'달력',custanalysis:'업체별 분석',productanalysis:'제품별 분석'};
   document.getElementById('page-title').textContent=page==='productmaster'?'제품 마스터':titles[page]||page;
   if(page==='productmaster'){globalThis.productMaster?.show();return;}
   if(page==='tasks'){document.getElementById('page-title').textContent='업무 목록';globalThis.teamTasks?.show();return;}
   if(page==='logistics'){document.getElementById('page-title').textContent='물류 요청';globalThis.logistics?.show();return;}
   if(page==='support'){document.getElementById('page-title').textContent='경영지원';globalThis.supportRequests?.show();return;}
   if(B2C_PAGES[page]){const b=B2C_PAGES[page];document.getElementById('page-title').textContent='글로벌 B2C · '+b.title;globalThis.usB2c?.show(b.channel);return;}
-  ({dash:renderDash,upload:renderUpload,invoices:renderInvoices,raw:renderRaw,monthly:renderMonthly,forecast:renderForecast,tax:renderTax,consign:renderConsignPage,customers:renderCustomers,contacts:()=>globalThis.contactRegister?.show(),contracts:renderContracts,docs:renderDocs,products:renderProducts,calendar:renderCalendar,custanalysis:renderCustAnalysis,productanalysis:renderProductAnalysis})[page]?.();
+  ({dash:renderDash,upload:renderUpload,invoices:renderInvoices,raw:renderRaw,monthly:renderMonthly,forecast:renderForecast,tax:renderTax,consign:renderConsignPage,customers:renderCustomers,contracts:renderContracts,docs:renderDocs,products:renderProducts,calendar:renderCalendar,custanalysis:renderCustAnalysis,productanalysis:renderProductAnalysis})[page]?.();
 }
 let _contractCustomer='';
 function renderContracts(){globalThis.contractRegister?.show(_contractCustomer);_contractCustomer='';}
