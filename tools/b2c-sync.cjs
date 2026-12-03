@@ -106,12 +106,22 @@ const SHOPIFY_QUERY=`query($q:String!,$after:String){orders(first:100,after:$aft
 function shopifyClient({config,secrets,fetch}){
  const shop=String(config.shopify.shop||'').trim();
  if(!/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(shop))throw new Error('설정의 shopify.shop을 확인해 주세요(예: 가게이름.myshopify.com)');
- if(!secrets.SHOPIFY_ACCESS_TOKEN)throw new Error('Shopify 접근 토큰이 저장돼 있지 않아요');
+ // 예전 관리자 앱이면 고정 토큰, Dev Dashboard 앱이면 Client ID·secret으로 24시간 토큰을 받는다(client credentials).
+ const fixed=secrets.SHOPIFY_ACCESS_TOKEN,cc=secrets.SHOPIFY_CLIENT_ID&&secrets.SHOPIFY_CLIENT_SECRET;
+ if(!fixed&&!cc)throw new Error('Shopify 접근 정보(SHOPIFY_CLIENT_ID·SHOPIFY_CLIENT_SECRET 또는 SHOPIFY_ACCESS_TOKEN)가 저장돼 있지 않아요');
+ let token=fixed||null;
+ async function getToken(){
+  if(token)return token;
+  const r=JSON.parse(await http(fetch,`https://${shop}/admin/oauth/access_token`,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+   body:new URLSearchParams({grant_type:'client_credentials',client_id:secrets.SHOPIFY_CLIENT_ID,client_secret:secrets.SHOPIFY_CLIENT_SECRET}).toString()}));
+  if(!r.access_token)throw new Error('Shopify 접근 토큰을 받지 못했어요');
+  return token=r.access_token;
+ }
  const url=`https://${shop}/admin/api/${config.shopify.apiVersion}/graphql.json`;
  async function orders(start,end){
   const q=`created_at:>='${C.pacificStart(start)}' AND created_at:<='${C.pacificEnd(end)}'`,out=[];let after=null;
   for(let page=0;page<500;page++){
-   const r=JSON.parse(await http(fetch,url,{method:'POST',headers:{'Content-Type':'application/json','X-Shopify-Access-Token':secrets.SHOPIFY_ACCESS_TOKEN},body:JSON.stringify({query:SHOPIFY_QUERY,variables:{q,after}})}));
+   const r=JSON.parse(await http(fetch,url,{method:'POST',headers:{'Content-Type':'application/json','X-Shopify-Access-Token':await getToken()},body:JSON.stringify({query:SHOPIFY_QUERY,variables:{q,after}})}));
    if(r.errors&&r.errors.length)throw new Error('Shopify 조회 오류: '+String(r.errors[0].message||'').slice(0,160));
    const o=r.data.orders;out.push(...o.nodes);
    if(o.nodes.some(n=>n.lineItems&&n.lineItems.nodes.length>=100))throw new Error('상품 100줄이 넘는 주문이 있어요');
