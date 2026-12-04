@@ -123,7 +123,9 @@ const HOUR=3600000,KST=9*HOUR;
 const STATUS_BADGE={requested:'bg-blue',accepted:'bg-teal',preparing:'bg-amber',shipped:'bg-green',on_hold:'bg-coral',canceled:'bg-gray'};
 const TAB_LABELS={todo:'처리할 일',hold:'보류',shipped:'출고완료',canceled:'취소',mine:'내 요청'};
 const QUICK_LABELS={late:'희망일 지남',today:'오늘 출고 예정',week:'이번 주 출고완료'};
-const HISTORY_LABELS={created:'등록',status:'상태',want_date:'희망일',result:'결과',packing:'패킹리스트',invoice:'연결 주문'};
+const HISTORY_LABELS={created:'등록',status:'상태',want_date:'희망일',result:'결과',packing:'패킹리스트',invoice:'연결 주문',channel:'매출 구분'};
+// 매출 구분이 비어 있으면(기능 추가 전 요청) 미분류로 보인다.
+const channelText=r=>M.CHANNELS[r.sales_channel_code]?esc(M.CHANNELS[r.sales_channel_code]):'<span class="badge bg-gray">미분류</span>';
 const EMPTY_TEXT={todo:'처리할 요청이 없어요.',hold:'보류 중인 요청이 없어요.',shipped:'최근 30일 출고완료가 없어요.',canceled:'취소된 요청이 없어요.',mine:'내가 올린 요청이 없어요.',late:'희망일이 지난 요청이 없어요.',today:'오늘 출고 예정인 요청이 없어요.',week:'이번 주 출고완료가 없어요.'};
 const addDays=(day,n)=>{const [y,m,d]=day.split('-').map(Number);return new Date(Date.UTC(y,m-1,d+n)).toISOString().slice(0,10);};
 const kstTime=v=>{const t=Date.parse(v);return Number.isFinite(t)?new Date(t+KST).toISOString().slice(5,16).replace('T',' ').replace('-','/'):String(v||'');};
@@ -173,9 +175,9 @@ function renderList(rows,ctx){
  if(!rows.length)return `<div class="lg-empty"><p>${esc(ctx.q?'검색 결과가 없어요.':(EMPTY_TEXT[ctx.view]||'요청이 없어요.'))}</p>${ctx.q?'':'<button type="button" class="btn btn-primary" data-act="new"><i class="ti ti-plus"></i> 새 요청</button>'}</div>`;
  const people=[...(ctx.people||[]),...(ctx.handlers||[])];
  const fileCount=id=>(ctx.files||[]).filter(f=>f.request_id===id).length;
- return `<div class="tw"><table class="lg-table"><thead><tr><th>유형</th><th>제목</th><th>거래처·수신처</th><th>희망일</th><th>요청자</th><th>상태</th></tr></thead><tbody>${rows.map(r=>{
+ return `<div class="tw"><table class="lg-table"><thead><tr><th>유형</th><th>매출 구분</th><th>제목</th><th>거래처·수신처</th><th>희망일</th><th>요청자</th><th>상태</th></tr></thead><tbody>${rows.map(r=>{
   const late=M.isLate(r,ctx.nowMs),n=fileCount(r.id);
-  return `<tr class="lg-row${late?' late':''}" data-open="${esc(r.id)}"><td class="lg-nowrap">${esc(M.TYPES[r.type_code]||r.type_code)}</td>`
+  return `<tr class="lg-row${late?' late':''}" data-open="${esc(r.id)}"><td class="lg-nowrap">${esc(M.TYPES[r.type_code]||r.type_code)}</td><td class="lg-nowrap">${channelText(r)}</td>`
    +`<td class="lg-title-cell"><button type="button" class="lg-link" data-open="${esc(r.id)}">${esc(r.title_text)}</button>${r.fassto_slip_no?` <span class="badge bg-gray lg-fassto-tag" title="파스토 ${esc(r.fassto_slip_no)}">파스토${r.fassto_status_code?' · '+esc(FASSTO_STATUS[r.fassto_status_code]||r.fassto_status_code):''}</span>`:''}${n?` <span class="lg-muted" title="첨부 ${n}개"><i class="ti ti-paperclip"></i>${n}</span>`:''}${r.slack_state_code==='failed'?' <span class="badge bg-red lg-warn" title="슬랙 알림을 보내지 못했어요">알림 실패</span>':''}</td>`
    +`<td>${esc(r.counterparty_text)}</td><td class="lg-nowrap${late?' lg-late':''}">${esc(fmtDay(r.want_date))}${late?' · 지남':''}</td>`
    +`<td class="lg-nowrap">${esc(nameOf(r.requester_email,people))}</td><td>${badge(r.status_code)}</td></tr>`;}).join('')}</tbody></table></div>`;
@@ -326,7 +328,7 @@ function renderDetail(r,ctx){
  return `<header class="lg-dh"><div><p class="lg-kicker">${esc(M.TYPES[r.type_code]||r.type_code)} · ${esc(M.SHIP_MODES[r.ship_mode_code]||r.ship_mode_code)}</p><h2 id="lg-detail-title">${esc(r.title_text)}</h2></div><button type="button" class="btn" data-act="close-detail">닫기</button></header>`
  +`<div class="lg-status">${badge(r.status_code)}${late?' <span class="badge bg-red">희망일 지남</span>':''}${r.slack_state_code==='failed'?' <span class="badge bg-red lg-warn">알림 실패</span> <span class="lg-muted">슬랙 알림을 보내지 못했어요. 담당자에게 직접 알려 주세요.</span>':''}</div>`
  +(ctx.note?`<p class="lg-note" role="status">${esc(ctx.note)}</p>`:'')
- +`<dl class="lg-fields">${field('거래처·수신처',r.counterparty_text)}${field('요청',nameOf(r.requester_email,people)+(M.TEAMS[r.team_code]?' · '+M.TEAMS[r.team_code]:''))}`
+ +`<dl class="lg-fields">${field('거래처·수신처',r.counterparty_text)}<div class="lg-f"><dt>매출 구분</dt><dd>${channelText(r)}</dd></div>${field('요청',nameOf(r.requester_email,people)+(M.TEAMS[r.team_code]?' · '+M.TEAMS[r.team_code]:''))}`
  +`${field('희망 출고일',fmtDay(r.want_date)+(late?' (지남)':''),late?' lg-late':'')}${field('운송',M.SHIP_MODES[r.ship_mode_code])}${field('수량',r.qty_summary_text)}`
  +`${field('연결 주문',inv?`${inv.no} ${inv.customer||''}`:(r.invoice_id?'불러오는 중…':''))}${field('특이사항',r.note_text,' lg-wide')}`
  +(overseas?field('패킹리스트',M.PACKING[r.packing_code]||'')+field('ETD',r.etd_on)+field('포워더',r.forwarder_text):'')
@@ -342,7 +344,7 @@ function renderDetail(r,ctx){
  +`<section class="lg-sec"><h3>댓글 <span class="lg-count">${(ctx.comments||[]).length}</span></h3>${ctx.loading?'<p class="lg-muted">불러오는 중…</p>':''}<ul class="lg-comments">${(ctx.comments||[]).map(c=>`<li><div class="lg-cmeta"><b>${esc(nameOf(c.author_email,people))}</b> <time>${esc(kstTime(c.created_at))}</time>${canDelComment(c)?` <button type="button" class="lg-link lg-del" data-comment-del="${esc(c.id)}">지우기</button>`:''}</div><p>${esc(c.body_text)}</p></li>`).join('')}</ul>`
  +`<form class="lg-comment-form" data-form="comment"><input id="lg-comment-body" name="body" maxlength="${M.LIMITS.comment}" value="${esc(ctx.commentDraft||'')}" placeholder="댓글을 남겨 주세요" aria-label="댓글"><button type="submit" class="btn">남기기</button></form></section>`
  +`<details class="lg-sec lg-history"><summary>변경 이력 ${(ctx.history||[]).length}건</summary><ol>${(ctx.history||[]).map(h=>{
-   const show=v=>h.field_code==='status'?(M.STATUSES[v]||v):h.field_code==='packing'?(M.PACKING[v]||v||'없음'):(v||'없음');
+   const show=v=>h.field_code==='status'?(M.STATUSES[v]||v):h.field_code==='packing'?(M.PACKING[v]||v||'없음'):h.field_code==='channel'?(M.CHANNELS[v]||v||'미분류'):(v||'없음');
    return `<li>${esc(kstTime(h.changed_at))} · ${esc(nameOf(h.changed_by_text,people))} · ${esc(HISTORY_LABELS[h.field_code]||h.field_code)}${h.field_code==='created'?'':`: ${esc(show(h.from_text))} → ${esc(show(h.to_text))}`}</li>`;}).join('')}</ol></details>`;
 }
 
@@ -353,7 +355,8 @@ function renderForm(d,ctx){
  const id=n=>`id="lg-f-${n}" name="${n}"`;
  return `<form class="lg-form" data-form="${edit?'edit':'create'}" novalidate><header class="lg-dh"><h2>${edit?'요약 수정':'새 물류 요청'}</h2><button type="button" class="btn" data-act="close-form">닫기</button></header>`
  +`<div class="lg-form-grid">${fg('type_code','유형',`<select ${id('type_code')}>${opt({'':'선택',...M.TYPES},d.type_code||'')}</select>`)}`
- +fg('team_code','요청팀',`<select ${id('team_code')}>${opt({'':'선택',...M.TEAMS},d.team_code||'')}</select>`)
+  +fg('team_code','요청팀',`<select ${id('team_code')}>${opt({'':'선택',...M.TEAMS},d.team_code||'')}</select>`)
+ +fg('sales_channel_code','매출 구분 <small>샘플·시딩·CS·회송은 매출 아님</small>',`<select ${id('sales_channel_code')}>${opt({'':'선택',...M.CHANNELS},d.sales_channel_code||'')}</select>`)
  +fg('title_text','제목',`<input ${id('title_text')} maxlength="${M.LIMITS.title}" value="${esc(d.title_text)}" placeholder="예: 비주그룹 11월 2차 출고">`,true)
  +fg('counterparty_text','거래처·수신처',`<input ${id('counterparty_text')} maxlength="${M.LIMITS.counterparty}" value="${esc(d.counterparty_text)}">`,true)
  +fg('want_date','희망 출고일 <small>비워 두면 미정</small>',`<input type="date" ${id('want_date')} value="${esc(d.want_date)}">`)
@@ -614,7 +617,7 @@ function mountTab({document,client,onMessage=()=>{},now=()=>Date.now(),confirm=m
   drawDetail();
  }
  const formError=t=>{const el=$('lg-form-error');if(el)el.textContent=t||'';};
- const SUMMARY=['type_code','title_text','team_code','counterparty_text','want_date','ship_mode_code','qty_summary_text','note_text','invoice_id'];
+ const SUMMARY=['type_code','title_text','team_code','sales_channel_code','counterparty_text','want_date','ship_mode_code','qty_summary_text','note_text','invoice_id'];
  async function submitEdit(form){
   if(state.busy)return;const t=state.editTarget;if(!t)return; // 폼을 연 요청과 그때의 상태 — 그 사이 다른 요청을 골라도 바뀌지 않는다
   const draft=readForm(form),errors=M.validateDraft(draft);
