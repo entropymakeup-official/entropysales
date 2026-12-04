@@ -53,6 +53,8 @@ function normalize(rows,{skipAbnormal=false}={}){
    order_type:g('order_type'),ordered_on:toDate(row[idx.ordered_on]),collected_on:toDate(row[idx.collected_on]),shipped_at:toShipped(row[idx.shipped_at]),
    canceled_on:toDate(row[idx.canceled_on]),exchanged_on:toDate(row[idx.exchanged_on])};
   for(const f of INT_FIELDS)l[f]=toInt(row[idx[f]]);
+  // 상품이 하나도 연결되지 않은 주문 머리 행(상품관리번호·상품명 모두 빈 행, 예: 올리브영 셀아웃 2026-05). 이지어드민 '상품개수'에도 안 잡힌다.
+  if(skipAbnormal&&l.product_manage_no===''&&l.product_name===''&&/^\d{1,12}$/.test(l.manage_no)){skipped.push({row:r+1,manage_no:l.manage_no,product_manage_no:'',seller_name:l.seller_name,sale_amount:0,reason:'상품 없는 주문'});continue;}
   if(!/^\d{1,12}$/.test(l.manage_no)||!/^\d{1,12}$/.test(l.product_manage_no)){err('관리번호·상품관리번호');continue;}
   if(!/^\d{1,10}$/.test(l.seller_code)||!l.seller_name){err('판매처코드·판매처');continue;}
   if(!l.order_number||!l.status_text){err('주문번호·상태');continue;}
@@ -61,7 +63,7 @@ function normalize(rows,{skipAbnormal=false}={}){
   if(l.canceled_on===undefined||l.exchanged_on===undefined){err('취소일·교환일 형식');continue;}
   if(INT_FIELDS.some(f=>!Number.isFinite(l[f]))){err('수량·금액 형식');continue;}
   if([l.sale_amount,l.settle_amount,l.refund_amount].some(v=>Math.abs(v)>MAX_LINE_AMOUNT)){
-   if(skipAbnormal){skipped.push({row:r+1,manage_no:l.manage_no,product_manage_no:l.product_manage_no,seller_name:l.seller_name,sale_amount:l.sale_amount});continue;}
+   if(skipAbnormal){skipped.push({row:r+1,manage_no:l.manage_no,product_manage_no:l.product_manage_no,seller_name:l.seller_name,sale_amount:l.sale_amount,reason:'이상 금액'});continue;}
    err('금액 이상값(1억 원 초과)');continue;
   }
   const key=l.manage_no+'/'+l.product_manage_no;

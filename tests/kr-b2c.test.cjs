@@ -28,6 +28,10 @@ test('ezadmin file: HTML format read, columns mapped, bad rows reported',()=>{
  const s=C.normalize(C.readSheet(buf),{skipAbnormal:true});
  assert.equal(s.lines.length,2);assert.deepEqual(s.skipped.map(k=>[k.row,k.manage_no,k.sale_amount]),[[4,'3',2147483647]],'이상 금액 행만 빼고 나머지는 그대로');
  assert.deepEqual(s.errors.map(e=>e.message),['같은 관리번호·상품관리번호 중복'],'중복은 여전히 오류');
+ const shell=html([mk({'관리번호':'5','상품관리번호':'51','주문번호':'O-1'}),mk({'관리번호':'6','상품관리번호':'','상품명':'','상품수량':'','상품별판매금액':'','주문일':'','주문번호':'6342_0','판매처':'올리브영(셀아웃)','판매처코드':'10184'})]);
+ assert.deepEqual(C.normalize(C.readSheet(shell)).errors.map(e=>[e.row,e.message]),[[3,'관리번호·상품관리번호']],'상품 없는 주문 머리 행은 기본은 오류');
+ const sh=C.normalize(C.readSheet(shell),{skipAbnormal:true});
+ assert.equal(sh.lines.length,1);assert.equal(sh.errors.length,0);assert.deepEqual(sh.skipped.map(k=>[k.row,k.manage_no,k.reason]),[[3,'6','상품 없는 주문']]);
  const manual=C.normalize(C.readSheet(html([mk({'관리번호':'9','상품관리번호':'91','주문번호':'S-1','주문일':'','발주일':'2026-09-11','판매처':'시딩(엔트로피)','판매처코드':'10201'})])));
  assert.equal(manual.errors.length,0);assert.equal(manual.lines[0].ordered_on,'2026-09-11','주문일이 비면 발주일');assert.equal(manual.lines[0].ordered_on_from_collected,true);
  const ch=C.planChunks({lines:new Array(3001).fill(a),fileSha:'f'.repeat(64),fileName:'x.xls',basis:'collected',start:'2026-11-01',end:'2026-11-30'});
