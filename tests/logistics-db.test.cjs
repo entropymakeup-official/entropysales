@@ -213,3 +213,40 @@ test('첨부 롤백: 올린 사람은 행이 없는 자기 객체를 지울 수 
   assert.equal((await db.query(`delete from logistics_request_files where storage_path=$1 returning id`,[name])).rows.length,1);
  }finally{await db.close();}
 });
+
+test('매출 구분: 기존 요청은 규칙으로만 채우고, 새 요청은 필수, 비우기 금지, 바꾸면 이력에 남는다',async()=>{
+ const {db,login,asSystem,create}=await setup();
+ try{
+  await asSystem();
+  const linked=(await db.query(`insert into invoices(no) values ('INV1') returning id`)).rows[0].id;
+  await login(1);
+  const b2bLinked=await create({type:'b2b'});
+  await asSystem();
+  await db.query('update logistics_requests set invoice_id=$1 where id=$2',[linked,b2bLinked.id]);
+  await login(1);
+  const b2bLoose=await create({type:'b2b',title:'미연결'});
+  const sample=await create({type:'sample',title:'샘플',mode:'express'});
+  const quick=await create({type:'quick',title:'퀵',mode:'quick'});
+  await asSystem();
+  const sql=read('logistics-sales-channel.sql');await db.exec(sql);await db.exec(sql); // 다시 실행해도 안전
+  const ch=async id=>(await db.query('select sales_channel_code from logistics_requests where id=$1',[id])).rows[0].sales_channel_code;
+  assert.equal(await ch(b2bLinked.id),'global_b2b');
+  assert.equal(await ch(b2bLoose.id),null);
+  assert.equal(await ch(sample.id),'none');
+  assert.equal(await ch(quick.id),null);
+  await login(1);
+  await assert.rejects(()=>create({type:'quick'}),/LOGISTICS_CHANNEL_REQUIRED/);
+  await assert.rejects(()=>db.query(`insert into logistics_requests(type_code,title_text,team_code,counterparty_text,ship_mode_code,sales_channel_code)
+   values ('b2b','t','global','c','air','b2b')`),/sales_channel_code_check/);
+  const mine=(await db.query(`insert into logistics_requests(type_code,title_text,team_code,counterparty_text,ship_mode_code,sales_channel_code)
+   values ('b2b','국내 직납','domestic','c','direct','domestic_b2b') returning *`)).rows[0];
+  assert.equal(mine.sales_channel_code,'domestic_b2b');
+  await assert.rejects(()=>db.query('update logistics_requests set sales_channel_code=null where id=$1',[mine.id]),/LOGISTICS_CHANNEL_REQUIRED/);
+  await login(4); // 다른 직원은 남의 요청 구분을 못 바꾼다
+  await assert.rejects(()=>db.query(`update logistics_requests set sales_channel_code='none' where id=$1`,[mine.id]),/LOGISTICS_FORBIDDEN/);
+  await login(3); // 담당자는 미분류 요청을 정할 수 있다
+  await db.query(`update logistics_requests set sales_channel_code='domestic_b2b' where id=$1`,[b2bLoose.id]);
+  const h=(await db.query(`select from_text,to_text,changed_by_text from logistics_request_history where request_id=$1 and field_code='channel'`,[b2bLoose.id])).rows;
+  assert.deepEqual(h,[{from_text:'',to_text:'domestic_b2b',changed_by_text:'handler@entropymakeup.com'}]);
+ }finally{await db.close();}
+});

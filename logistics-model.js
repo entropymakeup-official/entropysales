@@ -4,6 +4,8 @@
 
 const TYPES={b2b:'B2B출고',sample:'샘플',quick:'퀵',seeding:'마케팅·시딩',cs:'CS·교체',return:'회송·재입고',etc:'기타'};
 const TEAMS={global:'글로벌',domestic:'국내',marketing:'마케팅·크리에이티브',cs:'CS',etc:'기타'};
+// 매출 구분: 해외 B2B만 배송요청 점검(주문·입금 확인)이 본다. 샘플·시딩·CS·회송처럼 매출이 아니면 '매출 아님'.
+const CHANNELS={global_b2b:'해외 B2B',domestic_b2b:'국내 B2B',global_b2c:'해외 B2C',domestic_b2c:'국내 B2C',none:'매출 아님'};
 const SHIP_MODES={parcel:'택배',quick:'퀵',air:'Air',ocean:'Ocean',direct:'직납',express:'해외특송',etc:'기타'};
 const STATUSES={requested:'요청',accepted:'접수',preparing:'준비중',shipped:'출고완료',on_hold:'보류',canceled:'취소'};
 const PACKING={waiting:'대기',done:'작성완료',replied:'거래처회신'};
@@ -23,6 +25,7 @@ const ERRORS={
  LOGISTICS_FILE_LIMIT:'첨부는 요청당 10개까지예요.',
  LOGISTICS_LOGIN_REQUIRED:'회사 계정으로 로그인해 주세요.',
  LOGISTICS_HANDLER_ONLY:'운송사·Incoterms·발송인은 물류 담당자만 정할 수 있어요.',
+ LOGISTICS_CHANNEL_REQUIRED:'매출 구분을 골라 주세요.',
  LOGISTICS_ITEM_LIMIT:'품목은 요청당 50줄까지예요.',
  LOGISTICS_ITEM_BAD:'품목을 확인해 주세요. 상품코드는 문자, 수량은 1 이상이어야 해요.',
  STALE:'다른 사람이 먼저 바꿨어요. 새로고침한 뒤 다시 해 주세요.',
@@ -63,6 +66,7 @@ function validateDraft(d){
  if(!TYPES[d.type_code])e.push('유형을 골라 주세요.');
  const title=trim(d.title_text);if(!title||title.length>LIMITS.title)e.push('제목을 1~80자로 적어 주세요.');
  if(!TEAMS[d.team_code])e.push('요청팀을 골라 주세요.');
+ if(!CHANNELS[d.sales_channel_code])e.push('매출 구분을 골라 주세요.');
  const cp=trim(d.counterparty_text);if(!cp||cp.length>LIMITS.counterparty)e.push('거래처·수신처를 1~120자로 적어 주세요.');
  if(d.want_date&&!isDate(d.want_date))e.push('희망 출고일이 올바른 날짜가 아니에요.');
  if(!SHIP_MODES[d.ship_mode_code])e.push('운송 방식을 골라 주세요.');
@@ -76,7 +80,7 @@ function validateDraft(d){
 const needsOverseas=d=>d.type_code==='b2b'||d.ship_mode_code==='air'||d.ship_mode_code==='ocean';
 function toInsertRow(d){
  const overseas=needsOverseas(d);
- return {type_code:d.type_code,title_text:trim(d.title_text),team_code:d.team_code,counterparty_text:trim(d.counterparty_text),
+ return {type_code:d.type_code,title_text:trim(d.title_text),team_code:d.team_code,sales_channel_code:d.sales_channel_code,counterparty_text:trim(d.counterparty_text),
   want_date:d.want_date||null,ship_mode_code:d.ship_mode_code,qty_summary_text:trim(d.qty_summary_text),note_text:trim(d.note_text),
   invoice_id:d.invoice_id||null,packing_code:overseas&&d.packing_code?d.packing_code:null,etd_on:overseas&&d.etd_on?d.etd_on:null,
   forwarder_text:overseas?trim(d.forwarder_text):''};
@@ -111,6 +115,6 @@ function errorMessage(err){
  return '저장하지 못했어요: '+msg;
 }
 
-return {TYPES,TEAMS,SHIP_MODES,STATUSES,PACKING,FILE_KINDS,OPEN,CLOSED,LIMITS,esc,kstToday,isDate,isHandler,transitionAllowed,checkTransition,allowedNext,
+return {TYPES,TEAMS,CHANNELS,SHIP_MODES,STATUSES,PACKING,FILE_KINDS,OPEN,CLOSED,LIMITS,esc,kstToday,isDate,isHandler,transitionAllowed,checkTransition,allowedNext,
  validateDraft,toInsertRow,needsOverseas,isLate,sortRequests,filterTab,search,safeFileName,errorMessage};
 });
