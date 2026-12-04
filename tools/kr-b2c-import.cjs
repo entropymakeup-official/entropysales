@@ -5,7 +5,7 @@
 //  --basis collected: 이지어드민 '발주일' 기간으로 받은 파일(관리 실적 적재 기간이 된다). shipped: '배송일' 기간으로 받은 파일.
 //  --start/--end: 다운로드할 때 고른 기간. 모든 행이 그 기간 안이어야 한다.
 //  --dry-run: DB에 쓰지 않고 판매처별 행수·금액만 보여 준다.
-//  --skip-abnormal: 1억 원 초과 금액 행(이지어드민 시스템 최대값 같은 이상값)을 빼고 넣는다. 뺀 행은 화면에 모두 보여 준다.
+//  --skip-abnormal: 1억 원 초과 금액 행(이지어드민 시스템 최대값 같은 이상값)과 상품이 없는 주문 머리 행을 빼고 넣는다. 뺀 행은 화면에 모두 보여 준다.
 // DB 열쇠·주소는 글로벌 B2C 자동 업데이트와 같은 설정(%USERPROFILE%\.entropy-b2c-sync, DPAPI)을 쓴다. 설치: B2C-SYNC.md.
 const fs=require('node:fs'),path=require('node:path');
 const C=require('./kr-b2c-core.cjs');
@@ -29,7 +29,7 @@ async function run({file,basis,start,end,dryRun=false,skipAbnormal=false,dir=S.d
  const outside=C.checkCoverage(lines,{basis,start,end});
  if(outside.length)throw new Error(`기간(${start}~${end}) 밖의 행 ${outside.length}개: ${outside.slice(0,5).join(', ')} — 다운로드 기간·기준을 확인해 주세요`);
  const fileSha=C.sha256(buf);
- for(const k of skipped)out(`이상 금액이라 뺀 행: 관리번호 ${k.manage_no}/${k.product_manage_no} ${k.seller_name} ${won(k.sale_amount)}원`);
+ for(const k of skipped)out(`${k.reason}이라 뺀 행: 관리번호 ${k.manage_no}/${k.product_manage_no||'-'} ${k.seller_name} ${won(k.sale_amount)}원`);
  const fallback=lines.filter(l=>l.ordered_on_from_collected).length;
  if(fallback)out(`주문일이 비어 발주일을 주문일로 쓴 행 ${fallback}개(직접 등록 주문)`);
  out(`${path.basename(file)}: ${lines.length}행, 판매처 ${Object.keys(sellers).length}곳, SHA256 ${fileSha.slice(0,12)}…`);
