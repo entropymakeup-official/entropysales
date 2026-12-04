@@ -35,12 +35,14 @@ function toDate(v){const s=clean(v);if(s==='')return null;const m=/^(\d{4}-\d{2}
 // 배송일은 '2026-11-27 16:43:06' 또는 미배송이면 '3 일 지연' 같은 글자다. 날짜·시각이 아니면 비운다(배송 전).
 function toShipped(v){const s=clean(v);const m=/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})$/.exec(s);if(m)return m[1]+' '+m[2];const d=/^(\d{4}-\d{2}-\d{2})$/.exec(s);return d?d[1]+' 00:00:00':null;}
 
-// rows: readSheet 결과(첫 행 = 머리글). 반환: {lines, errors, sellers}
-function normalize(rows){
+// rows: readSheet 결과(첫 행 = 머리글). 반환: {lines, errors, skipped, sellers}
+// 주문일이 빈 행(시딩·CS재발송·재고이동·공구 등 이지어드민에 직접 등록한 주문)은 발주일을 주문일로 쓰고 ordered_on_from_collected로 표시한다.
+// skipAbnormal: 1억 원 초과 금액 행을 오류 대신 skipped로 빼고 나머지를 넣는다(명시적으로 고른 경우만).
+function normalize(rows,{skipAbnormal=false}={}){
  if(!Array.isArray(rows)||!rows.length)throw new Error('EMPTY_FILE');
  const head=rows[0].map(clean);
  const idx={};for(const [k,f] of Object.entries(COLS)){const i=head.indexOf(k);if(i<0)throw new Error('MISSING_COLUMN:'+k);idx[f]=i;}
- const lines=[],errors=[],seen=new Set();
+ const lines=[],errors=[],skipped=[],seen=new Set();
  for(let r=1;r<rows.length;r++){
   const row=rows[r];if(!row||row.every(c=>clean(c)===''))continue;
   const g=f=>clean(row[idx[f]]);
@@ -54,16 +56,20 @@ function normalize(rows){
   if(!/^\d{1,12}$/.test(l.manage_no)||!/^\d{1,12}$/.test(l.product_manage_no)){err('관리번호·상품관리번호');continue;}
   if(!/^\d{1,10}$/.test(l.seller_code)||!l.seller_name){err('판매처코드·판매처');continue;}
   if(!l.order_number||!l.status_text){err('주문번호·상태');continue;}
+  if(l.ordered_on===null&&l.collected_on){l.ordered_on=l.collected_on;l.ordered_on_from_collected=true;}
   if(!l.ordered_on||!l.collected_on){err('주문일·발주일');continue;}
   if(l.canceled_on===undefined||l.exchanged_on===undefined){err('취소일·교환일 형식');continue;}
   if(INT_FIELDS.some(f=>!Number.isFinite(l[f]))){err('수량·금액 형식');continue;}
-  if([l.sale_amount,l.settle_amount,l.refund_amount].some(v=>Math.abs(v)>MAX_LINE_AMOUNT)){err('금액 이상값(1억 원 초과)');continue;}
+  if([l.sale_amount,l.settle_amount,l.refund_amount].some(v=>Math.abs(v)>MAX_LINE_AMOUNT)){
+   if(skipAbnormal){skipped.push({row:r+1,manage_no:l.manage_no,product_manage_no:l.product_manage_no,seller_name:l.seller_name,sale_amount:l.sale_amount});continue;}
+   err('금액 이상값(1억 원 초과)');continue;
+  }
   const key=l.manage_no+'/'+l.product_manage_no;
   if(seen.has(key)){err('같은 관리번호·상품관리번호 중복');continue;}
   seen.add(key);lines.push(l);
  }
  const sellers={};for(const l of lines)sellers[l.seller_code]=l.seller_name;
- return {lines,errors,sellers};
+ return {lines,errors,skipped,sellers};
 }
 
 // 기간 검사: 발주일 기준 다운로드면 모든 행의 발주일이 기간 안이어야 한다.
