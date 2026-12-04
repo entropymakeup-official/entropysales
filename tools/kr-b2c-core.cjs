@@ -13,8 +13,11 @@ const COLS={
  '취소일':'canceled_on','교환일':'exchanged_on','주문타입':'order_type',
 };
 const INT_FIELDS=['order_qty','product_qty','sale_amount','settle_amount','refund_amount'];
-// 이지어드민 시스템 최대값(2,147,483,647) 같은 이상값을 막는다. 상품행 하나가 1억 원을 넘으면 오류로 본다.
+// 이지어드민 시스템 최대값(2,147,483,647) 같은 이상값을 막는다. 상품행 하나가 1억 원을 넘고 개당 금액도 10만 원을 넘으면 오류로 본다.
+// 개당 금액 조건: 개당 금액이 평범한 진짜 대량 주문(예: 2025-10 B2B 기획세트 대량 주문)은 1억을 넘어도 넣는다.
 const MAX_LINE_AMOUNT=100000000;
+const MAX_UNIT_AMOUNT=100000;
+const isAbnormalAmount=(v,qty)=>Math.abs(v)>MAX_LINE_AMOUNT&&Math.abs(v)/Math.max(Math.abs(qty),1)>MAX_UNIT_AMOUNT;
 
 function readSheet(buf,XLSX=require('xlsx')){
  if(!Buffer.isBuffer(buf)||!buf.length)throw new Error('EMPTY_FILE');
@@ -37,7 +40,7 @@ function toShipped(v){const s=clean(v);const m=/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\
 
 // rows: readSheet 결과(첫 행 = 머리글). 반환: {lines, errors, skipped, sellers}
 // 주문일이 빈 행(시딩·CS재발송·재고이동·공구 등 이지어드민에 직접 등록한 주문)은 발주일을 주문일로 쓰고 ordered_on_from_collected로 표시한다.
-// skipAbnormal: 1억 원 초과 금액 행을 오류 대신 skipped로 빼고 나머지를 넣는다(명시적으로 고른 경우만).
+// skipAbnormal: 이상 금액 행(1억 원·개당 10만 원 초과)과 상품 없는 주문 머리 행을 오류 대신 skipped로 빼고 나머지를 넣는다(명시적으로 고른 경우만).
 function normalize(rows,{skipAbnormal=false}={}){
  if(!Array.isArray(rows)||!rows.length)throw new Error('EMPTY_FILE');
  const head=rows[0].map(clean);
@@ -62,9 +65,9 @@ function normalize(rows,{skipAbnormal=false}={}){
   if(!l.ordered_on||!l.collected_on){err('주문일·발주일');continue;}
   if(l.canceled_on===undefined||l.exchanged_on===undefined){err('취소일·교환일 형식');continue;}
   if(INT_FIELDS.some(f=>!Number.isFinite(l[f]))){err('수량·금액 형식');continue;}
-  if([l.sale_amount,l.settle_amount,l.refund_amount].some(v=>Math.abs(v)>MAX_LINE_AMOUNT)){
+  if([l.sale_amount,l.settle_amount,l.refund_amount].some(v=>isAbnormalAmount(v,l.product_qty))){
    if(skipAbnormal){skipped.push({row:r+1,manage_no:l.manage_no,product_manage_no:l.product_manage_no,seller_name:l.seller_name,sale_amount:l.sale_amount,reason:'이상 금액'});continue;}
-   err('금액 이상값(1억 원 초과)');continue;
+   err('금액 이상값(1억 원·개당 10만 원 초과)');continue;
   }
   const key=l.manage_no+'/'+l.product_manage_no;
   if(seen.has(key)){err('같은 관리번호·상품관리번호 중복');continue;}
