@@ -32,9 +32,10 @@ function promptReasonForm(operations,{prefix=''}={}){
  });
 }
 function createClient({sb,promptReason=promptReasonForm,notify=()=>{}}){
- const attempts=new Map();let actor=null,epoch=0;
+ const attempts=new Map();let actor,epoch=0;
  const reset=()=>{attempts.clear();epoch++;};
- sb.auth?.onAuthStateChange?.((_event,session)=>{const next=session?.user?.id||null;if(next!==actor){actor=next;reset();}});
+ // The first auth event only reports who is already signed in (it can arrive after a submit starts); later changes reset.
+ sb.auth?.onAuthStateChange?.((_event,session)=>{const next=session?.user?.id||null;if(actor===undefined){actor=next;return;}if(next!==actor){actor=next;reset();}});
  async function read(table,key){let query=sb.from(table).select('*');for(const [k,v] of Object.entries(key))query=query.eq(k,v);const {data,error}=await query.maybeSingle();if(error)throw error;return data;}
  async function row(table,action,key,values,before){
   if(action==='insert')return {table,action,key:key||{},before:null,values:clone(values)};
