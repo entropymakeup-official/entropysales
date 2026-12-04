@@ -122,12 +122,14 @@ function itemsByType(items,t){return(items||[]).filter(i=>i.sales_type===t).redu
 function itemsQtyByType(items,t){return(items||[]).filter(i=>i.sales_type===t).reduce((a,i)=>a+(parseFloat(i.qty)||0),0);}
 function getInvItems(invId){return _items.filter(i=>i.invoice_id===invId);}
 
-function genInvNo(code,date){
-  const ym=(date||today()).replace(/-/g,'').slice(0,8);
-  const existing=_invoices.filter(i=>i.no&&i.no.startsWith(code+'_'));
-  const seq=String(existing.length+1).padStart(3,'0');
-  return `${code}_${ym}_${seq}`;
+// 새 인보이스 번호: [고객코드]-[발주일 YYYYMMDD]-[NN]. NN은 같은 고객코드·발주일에서 01부터(서버가 최종 확정). 기존 번호는 바꾸지 않는다.
+function genInvNo(code,date,used=[]){
+  const p=`${code}-${(date||today()).replace(/[.\-\s]/g,'').replace(/[가-힣]+/g,'').slice(0,8)}-`,taken=new Set([..._invoices.map(i=>i.no),...used]);
+  let n=1;while(taken.has(p+String(n).padStart(2,'0')))n++;
+  return p+String(n).padStart(2,'0');
 }
+function refreshNewInvNo(){if(_editInv)return;const n=document.getElementById('inv-cust-ro').value.trim(),d=document.getElementById('inv-odate').value;document.getElementById('inv-no').value=n&&d?genInvNo(custByName(n)?.code||'UNK',d):'';}
+function custCodeValid(v){return /^[A-Z]{2}-[A-Z0-9]{2,4}$/.test(v);}
 
 function statusBadge(s){const m={Ordered:'bg-amber',Paid:'bg-green',Closed:'bg-gray',Cancelled:'bg-red'};return`<span class="badge ${m[s]||'bg-gray'}">${s||'-'}</span>`;}
 // missing: 출고완료인데 선적서류가 없는 주문(shipMissingEvidence)도 '출고완료(증빙없음)'으로 보인다.
@@ -522,7 +524,7 @@ async function confirmUpload(withDownload){
   try{
     const operations=[];
     for(const inv of _uploadData){
-      const c=custByName(inv.customer),no=inv.invNo||genInvNo(c?.code||'UNK',inv.orderDate);
+      const c=custByName(inv.customer),no=inv.invNo||genInvNo(c?.code||'UNK',inv.orderDate,operations.map(o=>o.invoice?.no));
       if(_invoices.some(i=>i.no===no))throw Error('이미 존재하는 번호: '+no);
       operations.push(await invoiceChange(null,{no,customer:inv.customer,mgr:c?.mgr||'',order_date:inv.orderDate||null,pay_date:inv.payDate||null,ship_date:inv.shipDate||null,status:'Ordered',ship_status:'준비중',foc:0,note:inv.note||''},inv.items.map(it=>({name:it.name,barcode:it.barcode||'',sales_type:it.st||'Paid',qty:it.qty,price:it.price,ship_mode:it.shipMode??null}))));
     }
@@ -717,7 +719,6 @@ function openSlackModal(){
   // 오늘 날짜 기본값
   document.getElementById('slack-date').value=today();
   // 배송 내용 기본값
-  const custCode=invNo?invNo.split('_')[0]:'';
   document.getElementById('slack-content').value=cust?`${cust} 수출 출고`:'';
   document.getElementById('slack-note').value='';
   updateSlackPreview();
@@ -1290,13 +1291,14 @@ async function updShipSt(id,val,el){
 
 function openNewInv(){
   _editInv=null;
-  const no='INV_'+today().replace(/-/g,'')+'_'+String(_invoices.length+1).padStart(3,'0');
-  document.getElementById('inv-no').value=no;
+  document.getElementById('inv-no').value='';
+  document.getElementById('inv-no').placeholder='거래처·발주일 입력 시 자동 생성';
   document.getElementById('inv-cust-ro').value='';
   document.getElementById('inv-cust-ro').readOnly=false;
   document.getElementById('inv-cust-ro').style.background='';
   document.getElementById('inv-mgr').value='';
   document.getElementById('inv-odate').value=today();
+  refreshNewInvNo();
   ['inv-pdate','inv-sdate'].forEach(id=>document.getElementById(id).value='');
   document.getElementById('inv-status').value='Ordered';
   document.getElementById('inv-ship').value='준비중';
@@ -1509,6 +1511,7 @@ async function saveInv(){
   try{
     const operation=await invoiceChange(editId,payload,InvoiceAmounts.preserveBlankBarcodes(items,isNew?[]:_editInvBefore?.items||getInvItems(editId)),_editInvBefore);
     if(documents.length)operation.documents=documents;
+    if(isNew)operation.auto_number=true;
     saved=await changeRequests.submit([operation]);
   }catch(error){
     const reason=typeof error?.message==='string'?error.message:'통신 오류';
@@ -2220,9 +2223,7 @@ async function saveRawManual(){
     // ── 신규 모드 → 확인 모달 ──
     const c=custByName(cust);
     const code=c?.code||'UNK';
-    const ym=odate.replace(/-/g,'');
-    let invNo=`${code}_${ym}`;
-    if(_invoices.find(i=>i.no===invNo)){let n=2;while(_invoices.find(i=>i.no===`${invNo}_${n}`))n++;invNo=`${invNo}_${n}`;}
+    const invNo=genInvNo(code,odate);
     let documents;
     try{documents=readNewDocs('rm');}catch(error){toast(error.message);return;}
     window._pendingRaw={cust,c,invNo,odate,pdate,sdate,note,items,documents};
@@ -2751,10 +2752,7 @@ async function confirmRawUpload(){
     for(const g of pending){
       if(!g._saveInvoice){
         const c=custByName(g.customer),code=c?.code||'UNK',odate=g.orderDate;
-        const ym=odate.replace(/[.\-\s]/g,'').replace(/[가-힣]+/g,'').slice(0,8);
-        const baseNo=`${code}_${ym}`;
-        const used=new Set([..._invoices.map(i=>i.no),...groups.map(x=>x._saveInvoice?.no)]);
-        let no=baseNo,n=2;while(used.has(no))no=`${baseNo}_${n++}`;
+        const no=genInvNo(code,odate,groups.map(x=>x._saveInvoice?.no));
         g._saveInvoice={no,customer:g.customer,mgr:g.mgr||c?.mgr||'',order_date:odate,pay_date:g.payDate||null,ship_date:g.shipDate||null,status:'Ordered',ship_status:'준비중',foc:0,note:(g.notes||[]).join(' / ')};
       }
       const operation={...await invoiceChange(null,g._saveInvoice,g.items.map(it=>({name:it.name||it.barcode,barcode:it.barcode,sales_type:it.salesType||'Paid',qty:it.qty,price:it.price,ship_mode:it.shipMode??null}))),auto_number:true};
@@ -3280,7 +3278,9 @@ function setCustMgr(value){const el=document.getElementById('c-mgr');if(!el)retu
 function editCust(id){const c=_customers.find(x=>x.id===id);if(!c)return;_editCust=JSON.parse(JSON.stringify(c));document.getElementById('c-name').value=c.name;document.getElementById('c-code').value=c.code||'';setCustMgr(c.mgr);document.getElementById('c-country').value=c.country||'';document.getElementById('c-tax').value=c.tax||'영세';document.getElementById('c-biz').value=c.biz||'';document.getElementById('c-addr').value=c.addr||'';document.getElementById('c-ceo').value=c.ceo||'';document.getElementById('c-contact').value=c.contact||'';document.getElementById('c-phone').value=c.phone||'';document.getElementById('c-email').value=c.email||'';document.getElementById('c-biz-type').value=c.biz_type||'';document.getElementById('c-note').value=c.note||'';document.getElementById('c-status').value=c.status||'거래중';document.getElementById('c-supply-rate').value=c.supply_rate||'';document.getElementById('m-cust-title').textContent='거래처 수정';renderCustRetailEditor(c.id);om('m-cust');}
 async function saveCust(){
   const name=document.getElementById('c-name').value.trim();if(!name){alert('업체명 필수');return;}
-  const obj={name,code:document.getElementById('c-code').value,mgr:document.getElementById('c-mgr').value,country:document.getElementById('c-country').value,tax:document.getElementById('c-tax').value,biz:document.getElementById('c-biz').value,addr:document.getElementById('c-addr').value,ceo:document.getElementById('c-ceo').value,contact:document.getElementById('c-contact').value,phone:document.getElementById('c-phone').value,email:document.getElementById('c-email').value,biz_type:document.getElementById('c-biz-type').value,note:document.getElementById('c-note').value,status:document.getElementById('c-status').value,supply_rate:parseFloat(document.getElementById('c-supply-rate').value)||null};
+  const code=document.getElementById('c-code').value.trim().toUpperCase();
+  if(code!==(_editCust?.code||'')&&!custCodeValid(code)){alert('코드는 국가 2자리-약칭 형식으로 입력하세요 (예: JP-ABC, 영국 UK · 중동 ME · 글로벌 GL)');return;}
+  const obj={name,code,mgr:document.getElementById('c-mgr').value,country:document.getElementById('c-country').value,tax:document.getElementById('c-tax').value,biz:document.getElementById('c-biz').value,addr:document.getElementById('c-addr').value,ceo:document.getElementById('c-ceo').value,contact:document.getElementById('c-contact').value,phone:document.getElementById('c-phone').value,email:document.getElementById('c-email').value,biz_type:document.getElementById('c-biz-type').value,note:document.getElementById('c-note').value,status:document.getElementById('c-status').value,supply_rate:parseFloat(document.getElementById('c-supply-rate').value)||null};
   if(!_editCust){if(await requestRow('customers','insert',{},obj,null)){cm('m-cust');renderCustomers();}return;}
   // 거래처 정보와 기준 소비자가 변경을 하나의 변경요청으로 묶습니다.
   const plan=custRetailChanges(_editCust.id);

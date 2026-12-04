@@ -49,7 +49,7 @@ const group=(orderDate,extra={})=>({customer:'Demo',orderDate,mgr:'',notes:[],it
 const DOC={type:'입금증빙',name:'bank.csv',drive_file_id:'abc',resource_key:null};
 function submitter(groups,docs=[]){
  const h=harness({reason:'증빙 대조'});vm.runInContext(cutoffLine,h.ctx);
- h.load('rawHistoryPriceEligible','rawHistoryPriceReasonPrefix',...MGR_HELPERS,'confirmRawUpload','renderRawUploadStatus');
+ h.load('genInvNo','rawHistoryPriceEligible','rawHistoryPriceReasonPrefix',...MGR_HELPERS,'confirmRawUpload','renderRawUploadStatus');
  h.ctx._invoices.push({mgr:'MgrB'});h.ctx.readNewDocs=()=>docs;
  h.ctx.window._rawUploadData=groups;h.ctx.window._rawKeepExcelPrice=false;return h;
 }

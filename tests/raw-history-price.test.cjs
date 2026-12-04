@@ -60,7 +60,7 @@ test('the reason prefix states the exception, line count and Paid difference aga
 
 // --- submission ---
 function submitter(groups,keep){
- const h=harness({reason:'세금계산서·입금 대조'});vm.runInContext(cutoffLine,h.ctx);h.load(...HELPERS,'rawKnownManagers','rawUploadManagerIssue','confirmRawUpload','renderRawUploadStatus');
+ const h=harness({reason:'세금계산서·입금 대조'});vm.runInContext(cutoffLine,h.ctx);h.load(...HELPERS,'genInvNo','rawKnownManagers','rawUploadManagerIssue','confirmRawUpload','renderRawUploadStatus');
  h.ctx.window._rawUploadData=groups;h.ctx.window._rawKeepExcelPrice=keep;return h;
 }
 test('a kept-price upload sends Excel prices with the exception tag in front of the typed reason',async()=>{

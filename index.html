@@ -148,11 +148,11 @@
   <div class="mbody">
     <div class="frow c3">
       <div class="fg"><label>인보이스 번호</label><input id="inv-no" readonly style="background:var(--bg3);font-weight:600"/></div>
-      <div class="fg"><label>거래처</label><input id="inv-cust-ro" style="background:var(--bg3)"/></div>
+      <div class="fg"><label>거래처</label><input id="inv-cust-ro" style="background:var(--bg3)" oninput="refreshNewInvNo()"/></div>
       <div class="fg"><label>담당자</label><input id="inv-mgr" readonly style="background:var(--bg3)"/></div>
     </div>
     <div class="frow c4">
-      <div class="fg"><label>발주일</label><input id="inv-odate" type="date"/></div>
+      <div class="fg"><label>발주일</label><input id="inv-odate" type="date" onchange="refreshNewInvNo()"/></div>
       <div class="fg"><label>입금일</label><input id="inv-pdate" type="date"/></div>
       <div class="fg"><label>출고일</label><input id="inv-sdate" type="date"/></div>
       <div class="fg"><label>출고 상태</label><select id="inv-ship"><option>준비중</option><option>출고완료</option><option>출고완료(증빙없음)</option></select></div>
@@ -186,7 +186,7 @@
     <div class="sdiv">기본 정보</div>
     <div class="frow c3">
       <div class="fg"><label>업체명 *</label><input id="c-name"/></div>
-      <div class="fg"><label>코드</label><input id="c-code" placeholder="BL, OB..."/></div>
+      <div class="fg"><label>코드</label><input id="c-code" placeholder="JP-ABC, GL-XY..." title="국가 2자리-약칭 (예: JP-ABC, 영국 UK · 중동 ME · 글로벌 GL)"/><div style="font-size:10px;color:var(--text2);margin-top:2px">국가 2자리-약칭 (예: JP-ABC, 영국 UK · 중동 ME · 글로벌 GL)</div></div>
       <div class="fg"><label>담당자 (내부)</label><select id="c-mgr"><option>이상윤</option><option>liah</option><option>Grace</option><option>Raye</option><option>Chloe</option><option>Ethan</option></select></div>
     </div>
     <div class="frow c4">
@@ -712,7 +712,7 @@
 <script src="kr-b2c.js?v=20261203-kr-b2c-1"></script>
 <link rel="stylesheet" href="product-master.css?v=20260929-2">
 <script src="product-master.js?v=20260929-2"></script>
-  <script src="app.js?v=07974b78f892"></script>
+  <script src="app.js?v=38122da1018b"></script>
 <script>globalThis.productMaster=ProductMaster.mount({document,client:sb});</script>
 <script>globalThis.teamTasks=TeamTasks.mount({document,sb,onMessage:message=>toast(message),collectorUrl:'https://claude.ai/artifact/2gimm24MrCNiNVf8cFXLss',routineUrl:'team-tasks-routine.txt?v=20261020-team-tasks-14'});</script>
 <script>globalThis.logistics=LogisticsPage.mountTab({document,client:sb,onMessage:m=>toast(m),pageUrl:'logistics.html'});</script>

@@ -5,7 +5,7 @@ const docs=[{drive_file_id:'synthetic_file_0001',resource_key:null,name:'발주�
 const items=[{name:'New',barcode:'123',qty:2,price:3,salesType:'Paid'}];
 
 test('new RAW request carries the evidence in the same operation, never in submit options',async()=>{
- const h=harness();h.load('persistRawInvoice','confirmRawSave');
+ const h=harness();h.load('persistRawInvoice','confirmRawSave','genInvNo');
  h.ctx.window._pendingRaw={cust:'New',c:{},invNo:'NEW',odate:'2026-11-03',items,documents:docs};
  await h.ctx.confirmRawSave();
  const op=h.calls[0].args.p_operations[0];
@@ -24,7 +24,7 @@ test('RAW edits and requests without evidence keep the previous payload',async()
 });
 
 test('new RAW confirmation stops on an invalid evidence link before showing the confirmation',async()=>{
- const h=harness();h.load('saveRawManual','persistRawInvoice');
+ const h=harness();h.load('saveRawManual','persistRawInvoice','genInvNo');
  h.element('rm-cust').value='Demo';h.element('rm-date').value='2026-11-03';h.ctx.xgGetItems=()=>items;
  let shown=false;h.ctx._showRawConfirmModal=()=>{shown=true;};
  h.ctx.readNewDocs=()=>{throw Error('Google Drive 파일의 공유 링크를 입력해 주세요.');};
