@@ -17,7 +17,11 @@ test('ezadmin file: HTML format read, columns mapped, bad rows reported',()=>{
   mk({'관리번호':'3','상품관리번호':'31','주문번호':'A-3','상품별판매금액':'2147483647'}),mk({'관리번호':'1','상품관리번호':'11','주문번호':'A-1'})]);
  const n=C.normalize(C.readSheet(buf));
  assert.equal(n.lines.length,2);
- assert.deepEqual(n.errors.map(e=>[e.row,e.message]),[[4,'금액 이상값(1억 원 초과)'],[5,'같은 관리번호·상품관리번호 중복']]);
+ assert.deepEqual(n.errors.map(e=>[e.row,e.message]),[[4,'금액 이상값(1억 원·개당 10만 원 초과)'],[5,'같은 관리번호·상품관리번호 중복']]);
+ const bulk=C.normalize(C.readSheet(html([mk({'관리번호':'7','상품관리번호':'71','주문번호':'B-1','상품수량':'10000','상품별판매금액':'120,000,000'}),
+  mk({'관리번호':'8','상품관리번호':'81','주문번호':'B-2','상품수량':'240','상품별판매금액':'362,880,000'})])));
+ assert.deepEqual(bulk.lines.map(l=>[l.manage_no,l.sale_amount]),[['7',120000000]],'개당 금액이 평범한 대량 주문(1억 초과)은 그대로 넣는다');
+ assert.deepEqual(bulk.errors.map(e=>[e.manage_no,e.message]),[['8','금액 이상값(1억 원·개당 10만 원 초과)']],'개당 151만 원짜리 1억 초과 행은 이상값');
  const [a,b]=n.lines;
  assert.equal(a.sale_amount,21000,'쉼표 제거');assert.equal(a.barcode,'8809908690571','공백 제거');assert.equal(a.product_code,'00076','앞자리 0 유지');
  assert.equal(a.shipped_at,'2026-11-27 16:43:06');assert.equal(b.shipped_at,null,'배송 전 글자는 비움');
