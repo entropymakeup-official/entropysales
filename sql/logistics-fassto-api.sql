@@ -84,6 +84,9 @@ create table if not exists approval_private.logistics_fassto_settings (
 );
 -- 이 날짜(KST 주문일) 전 출고는 새 요청으로 만들지 않는다(켜기 전의 오래된 출고요청이 쌓이지 않게). 비우면 제한 없음.
 alter table approval_private.logistics_fassto_settings add column if not exists create_from_date date;
+-- FMS 출고로 물류 요청을 새로 만들지(2026-12-07 사용자 결정으로 끔: 해외 B2B 출고는 물류 요청 접수 후 패킹리스트를 붙여 FMS에 올린다).
+-- 끄면 연결된 요청이 없는 FMS 출고는 건너뛰고, 이미 연결된 요청은 계속 갱신한다.
+alter table approval_private.logistics_fassto_settings add column if not exists create_requests boolean not null default false;
 
 -- 5) 동기화 함수. 사무실 PC가 anon 키 + 전용 열쇠로 부른다(한 트랜잭션).
 create or replace function approval_private.logistics_fassto_key_ok(p_key text) returns boolean
@@ -139,11 +142,11 @@ declare
  v_slip text; v_order text; v_status text; v_div text; v_shop text; v_has_items boolean; v_items jsonb; v_raw_n integer; v_total integer;
  v_email text; v_default text; v_title text; v_note text; v_old_sig text; v_invoice text; v_upd boolean;
  n_created integer := 0; n_updated integer := 0; n_canceled integer := 0; n_invoices integer := 0; n_skipped integer := 0;
- v_stock_rows integer; v_stock_warning text := ''; v_last integer; v_inv uuid; v_from date; v_day date;
+ v_stock_rows integer; v_stock_warning text := ''; v_last integer; v_inv uuid; v_from date; v_day date; v_create boolean; v_n integer;
 begin
  if not approval_private.logistics_fassto_key_ok(p_key) then raise exception 'LOGISTICS_FASSTO_KEY'; end if;
  if (select auth.uid()) is not null then raise exception 'LOGISTICS_FORBIDDEN'; end if;
- select s.default_requester_email, s.create_from_date into v_default, v_from from approval_private.logistics_fassto_settings s where s.id = 1;
+ select s.default_requester_email, s.create_from_date, s.create_requests into v_default, v_from, v_create from approval_private.logistics_fassto_settings s where s.id = 1;
  if v_default is null then raise exception 'LOGISTICS_FASSTO_SETTINGS'; end if;
  if (p_stock is not null and jsonb_typeof(p_stock) <> 'array') or (p_deliveries is not null and jsonb_typeof(p_deliveries) <> 'array') then
   raise exception 'LOGISTICS_FASSTO_BAD';
@@ -183,9 +186,19 @@ begin
    select * into r from public.logistics_requests q where q.fassto_order_no = v_order and q.fassto_slip_no is null for update;
    v_found := found; v_linked := found;
   end if;
+  -- 파스토 주문번호가 대시보드 주문번호(invoices.no)면, 그 주문에 연결된 열린 요청(파스토 미연결)이 딱 하나일 때 그 요청에 잇는다
+  if not v_found and v_order <> '' and v_order !~ '^LG[0-9]{8}_[0-9]{3,}$' then
+   select count(*) into v_n from public.logistics_requests q join public.invoices i on i.id = q.invoice_id
+    where i.no = v_order and q.fassto_slip_no is null and q.status_code not in ('shipped','canceled');
+   if v_n = 1 then
+    select q.* into r from public.logistics_requests q join public.invoices i on i.id = q.invoice_id
+     where i.no = v_order and q.fassto_slip_no is null and q.status_code not in ('shipped','canceled') for update of q;
+    v_found := found; v_linked := found;
+   end if;
+  end if;
 
   if not v_found then
-   if v_status = 'CANCEL' then n_skipped := n_skipped + 1; continue; end if;
+   if v_status = 'CANCEL' or not v_create then n_skipped := n_skipped + 1; continue; end if;
    -- 첫 동기화 때 지난 출고완료 건이 한꺼번에 요청으로 쏟아지지 않게: 오늘(KST) 전 주문의 출고완료는 새로 만들지 않는다
    if v_status = 'DONE' and coalesce(d->>'order_date','') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
       and (d->>'order_date')::date < ((now() at time zone 'UTC') + interval '9 hours')::date then
