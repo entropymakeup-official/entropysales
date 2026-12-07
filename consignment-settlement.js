@@ -118,7 +118,7 @@
     for(const i of items||[])if(i.sales_type==='Paid')byInvoice.set(i.invoice_id,(byInvoice.get(i.invoice_id)||0)+amountOf(i));
     const totals=new Map();
     for(const v of invoices||[]){
-      if(v.status==='Cancelled'||!validDate(v.order_date))continue;
+      if(v.status==='Cancelled'||v.status==='Provisional'||!validDate(v.order_date))continue;
       const key=v.customer+'|'+v.order_date.slice(0,7)+'-01';
       totals.set(key,(totals.get(key)||0)+(byInvoice.get(v.id)||0));
     }

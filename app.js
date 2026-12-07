@@ -94,7 +94,8 @@ globalThis.liveInventory = globalThis.LiveInventory?.mount({
 
 const MGRS = ['이상윤','liah','Grace','Raye','Chloe','Ethan'];
 const SALES_TYPES = ['Paid','FOC','GWP','Sample','Replacement','Lost'];
-const INV_ST = ['Ordered','Paid','Closed','Cancelled'];
+// 2026-12-07: 가발주(Provisional)는 확정 전 주문이다. 매출·분석 집계에서는 status!=='Provisional'로 뺀다.
+const INV_ST = ['Provisional','Ordered','Paid','Closed','Cancelled'];
 const TAX_ST = ['발행예정','발행완료','직접입금','직수출','취소'];
 let _taxRecords=[]; // {customer_id, month, status}
 const DOC_TYPES = ['사업자등록증','통장사본','LOA','인증서','제품 서류','계약서','기타'];
@@ -129,7 +130,7 @@ function genInvNo(code,date){
   return `${code}_${ym}_${seq}`;
 }
 
-function statusBadge(s){const m={Ordered:'bg-amber',Paid:'bg-green',Closed:'bg-gray',Cancelled:'bg-red'};return`<span class="badge ${m[s]||'bg-gray'}">${s||'-'}</span>`;}
+function statusBadge(s){const m={Provisional:'bg-gray',Ordered:'bg-amber',Paid:'bg-green',Closed:'bg-gray',Cancelled:'bg-red'};return`<span class="badge ${m[s]||'bg-gray'}">${s==='Provisional'?'가발주':s||'-'}</span>`;}
 // missing: 출고완료인데 선적서류가 없는 주문(shipMissingEvidence)도 '출고완료(증빙없음)'으로 보인다.
 function shipBadge(s,missing){
   if(s==='출고완료(증빙없음)'||(s==='출고완료'&&missing))return `<span class="badge bg-gray" title="출고됐지만 선적서류가 없습니다">출고완료(증빙없음)</span>`;
@@ -586,8 +587,8 @@ function _generateReport(yr,weekNum,wStart,wEnd){
   const lwStartD=new Date(lwEndD);lwStartD.setDate(lwEndD.getDate()-periodDays+1);
   const lwStart=toStr(lwStartD);const lwEnd=toStr(lwEndD);
 
-  const thisWeekInvs=_invoices.filter(v=>(v.order_date||'')>=wStart&&(v.order_date||'')<=wEnd);
-  const lastWeekInvs=_invoices.filter(v=>(v.order_date||'')>=lwStart&&(v.order_date||'')<=lwEnd);
+  const thisWeekInvs=_invoices.filter(v=>v.status!=='Provisional').filter(v=>(v.order_date||'')>=wStart&&(v.order_date||'')<=wEnd);
+  const lastWeekInvs=_invoices.filter(v=>v.status!=='Provisional').filter(v=>(v.order_date||'')>=lwStart&&(v.order_date||'')<=lwEnd);
 
   const calcRev=invs=>invs.reduce((a,v)=>a+getInvItems(v.id).filter(i=>i.sales_type==='Paid').reduce((b,i)=>b+InvoiceAmounts.amount(i),0),0);
   const thisRev=calcRev(thisWeekInvs);
@@ -1062,7 +1063,7 @@ function renderInvoices(){
   document.getElementById('content').innerHTML=`
   <div class="fb">
     <input id="fi-q" placeholder="인보이스번호 / 거래처..." oninput="filterInv()" style="width:190px"/>
-    <select id="fi-pay" onchange="filterInv()"><option value="">입금 전체</option><option>미입금</option><option>입금완료</option><option>무상 종결</option></select>
+    <select id="fi-pay" onchange="filterInv()"><option value="">입금 전체</option><option>미입금</option><option>입금완료</option><option>무상 종결</option><option>가발주</option></select>
     <select id="fi-sh" onchange="filterInv()"><option value="">출고 전체</option><option>준비중</option><option>출고완료</option><option>출고완료(증빙없음)</option></select>
     <select id="fi-mg" onchange="filterInv()"><option value="">담당자 전체</option>${MGRS.map(m=>`<option>${m}</option>`).join('')}</select>
     <select id="fi-foc" onchange="filterInv()"><option value="">FOC 전체</option><option>FOC 있음</option><option>FOC 없음</option></select>
@@ -1106,7 +1107,7 @@ function filterInv(){
       <td id="inv-pay-${v.id}" aria-busy="${_invoiceStatusPending.has(v.id)}" style="white-space:nowrap;cursor:pointer" title="주문 상태 변경(입금완료·취소 등)" onclick="openInvoiceStatusRequest('${v.id}')">
         ${invoicePaymentMarkup(v,rev)}
       </td>
-      <td>${v.status==='Cancelled'?`<span id="inv-ship-${v.id}" class="badge bg-red" style="cursor:pointer" title="취소된 주문은 출고하지 않습니다" onclick="openInvoiceStatusRequest('${v.id}')">취소</span>`:`<select id="inv-ship-${v.id}" ${_invoiceStatusPending.has(v.id)?'disabled':''} class="${shipClass(v.ship_status)}" onchange="openInvoiceStatusRequest('${v.id}',this)">${shipStatuses().map(s=>`<option ${(v.ship_status||'준비중')===s?'selected':''}>${s}</option>`).join('')}</select><span id="inv-ship-ev-${v.id}">${shipEvidenceMarkup(v)}</span>${v.ship_status==='출고완료'?verificationMarkup(v.ship_verified_by,v.ship_verified_at):''}`}</td>
+      <td>${v.status==='Cancelled'?`<span id="inv-ship-${v.id}" class="badge bg-red" style="cursor:pointer" title="취소된 주문은 출고하지 않습니다" onclick="openInvoiceStatusRequest('${v.id}')">취소</span>`:v.status==='Provisional'?`<span id="inv-ship-${v.id}" class="badge bg-gray" style="cursor:pointer" title="가발주는 출고하지 않습니다. 발주가 확정되면 미입금(Ordered)으로 바꿔 주세요." onclick="openInvoiceStatusRequest('${v.id}')">출고 전(가발주)</span>`:`<select id="inv-ship-${v.id}" ${_invoiceStatusPending.has(v.id)?'disabled':''} class="${shipClass(v.ship_status)}" onchange="openInvoiceStatusRequest('${v.id}',this)">${shipStatuses().map(s=>`<option ${(v.ship_status||'준비중')===s?'selected':''}>${s}</option>`).join('')}</select><span id="inv-ship-ev-${v.id}">${shipEvidenceMarkup(v)}</span>${v.ship_status==='출고완료'?verificationMarkup(v.ship_verified_by,v.ship_verified_at):''}`}</td>
       <td class="inv-hide-mobile" onclick="event.stopPropagation()"><input data-invoice-tracking="${v.id}" type="text" placeholder="-" value="${v.tracking_num||''}"
         style="border:none;background:transparent;font-size:11px;width:120px;color:var(--text);outline:none;border-bottom:1px solid var(--border);padding:2px 4px"
         onchange="updTracking('${v.id}',this.value)"/></td>
@@ -1194,11 +1195,13 @@ async function updTracking(id,val){
 
 const _invoiceStatusPending=new Set();
 // 입금 상태 이름. Closed는 받을 돈이 없는 무상 주문을 닫은 상태(무상 종결)로, 입금완료와 구분한다.
-function payStatusLabel(status){return status==='Paid'?'입금완료':status==='Closed'?'무상 종결':status==='Cancelled'?'취소':'미입금';}
-function payFilterMatch(v,pay){return pay==='입금완료'?v.status==='Paid':pay==='무상 종결'?v.status==='Closed':!['Paid','Closed'].includes(v.status);}
+// Provisional은 확정 전 가발주로, 입금·출고 대상이 아니다.
+function payStatusLabel(status){return status==='Paid'?'입금완료':status==='Closed'?'무상 종결':status==='Cancelled'?'취소':status==='Provisional'?'가발주':'미입금';}
+function payFilterMatch(v,pay){return pay==='입금완료'?v.status==='Paid':pay==='무상 종결'?v.status==='Closed':pay==='가발주'?v.status==='Provisional':!['Paid','Closed','Provisional'].includes(v.status);}
 function invoicePaymentMarkup(inv,rev){
   if(_invoiceStatusPending.has(inv.id))return '<span class="badge bg-gray">저장 중…</span>';
   if(inv.status==='Cancelled')return '<span class="badge bg-red">취소</span>';
+  if(inv.status==='Provisional')return '<span class="badge bg-gray" title="확정 전 가발주입니다. 매출·미수 집계에 넣지 않습니다.">가발주</span>';
   if(inv.status==='Closed')return `<span class="badge bg-gray" title="유상 금액이 없어 정산 대상이 아닌 주문(무상 종결)">무상 종결</span>${verificationMarkup(inv.pay_verified_by,inv.pay_verified_at)}`;
   // 유상 금액이 없는 주문(FOC·샘플만 나간 건)은 입금 대상이 아니므로 품목 유형으로 표시한다.
   if(rev<=0){
@@ -1257,6 +1260,7 @@ async function togglePayStatus(id){
   const inv=_invoices.find(i=>i.id===id);
   if(!inv){toast('주문을 확인할 수 없습니다. 목록을 새로고침해주세요.');return;}
   if(inv.status==='Closed'){toast('무상 종결 주문입니다. 상태를 바꾸려면 변경 요청 화면에서 미입금으로 되돌려 주세요.');return;}
+  if(inv.status==='Provisional'){toast('가발주입니다. 발주가 확정되면 변경 요청 화면에서 미입금(Ordered)으로 바꾼 뒤 입금을 처리해 주세요.');return;}
   if(inv.status==='Paid'){
     if(!confirm('입금 완료를 취소하시겠습니까?'))return;
     return saveInvoiceStatus(id,{status:'Ordered',pay_date:null},'미입금 상태');
@@ -1497,6 +1501,7 @@ async function saveInv(){
   const isNew=editId===null;
   // 입금완료·출고완료는 증빙 링크를 받는 목록의 상태 요청으로만 접수한다(서버도 증빙 없이 거절).
   if(isNew&&(['Paid','Closed'].includes(payload.status)||payload.ship_status!=='준비중')){alert('새 주문은 미입금·준비중으로 등록한 뒤, 인보이스 목록의 입금·출고 칸에서 증빙과 함께 요청해 주세요.');return;}
+  if(payload.status==='Provisional'&&(payload.pay_date||payload.ship_date||payload.ship_status!=='준비중')){alert('가발주에는 입금일·출고일을 넣지 않고 출고 상태는 준비중으로 둡니다. 발주가 확정되면 미입금(Ordered)으로 바꾼 뒤 입력해 주세요.');return;}
   const settle=isNew||!globalThis.RequestEditor?[]:RequestEditor.settlementNeeds({operations:[{action:'invoice',id:editId,before:{invoice:_editInv},invoice:payload}]}).filter(n=>!hasDriveEvidence(n.invoiceId,n.type));
   if(settle.length){alert(`${settle.map(n=>n.label).join('·')}는 인보이스 목록의 입금·출고 칸에서 ${settle.map(n=>n.type).join('·')} 링크와 함께 요청해 주세요.`);return;}
   let documents=[];
@@ -1755,6 +1760,7 @@ function openRawManual(){
         <div class="fg"><label>입금일</label><input id="rm-pdate" type="date"/></div>
         <div class="fg"><label>출고일</label><input id="rm-sdate" type="date"/></div>
       </div>
+      <label style="display:flex;align-items:center;gap:6px;font-size:12px;margin-bottom:10px"><input type="checkbox" id="rm-provisional"/> 가발주로 등록 (확정 전 주문 · 매출·미수 집계 제외, 입금일·출고일 비움)</label>
       ${rawNoteRow('')}
       ${newDocsBlock('rm')}
       <div class="xg-wrap">
@@ -2210,6 +2216,7 @@ async function saveRawManual(){
     const inv=_invoices.find(i=>i.id===editId);
     const c=custByName(cust);
     if(!inv){toast('수정할 주문을 찾을 수 없습니다. 목록을 다시 불러와 주세요.');return;}
+    if(inv.status==='Provisional'&&(pdate||sdate)){toast('가발주에는 입금일·출고일을 넣지 않습니다. 발주가 확정되면 먼저 미입금(Ordered)으로 바꿔 주세요.');return;}
     const saved=await persistRawInvoice(editId,{...inv,customer:cust,mgr:cust===inv.customer?inv.mgr:(c?.mgr||''),order_date:odate,pay_date:pdate,ship_date:sdate,note:appendNote(inv.note,note)},items);
     if(!saved)return;
     window._editRawInvId=null;
@@ -2223,17 +2230,20 @@ async function saveRawManual(){
     const ym=odate.replace(/-/g,'');
     let invNo=`${code}_${ym}`;
     if(_invoices.find(i=>i.no===invNo)){let n=2;while(_invoices.find(i=>i.no===`${invNo}_${n}`))n++;invNo=`${invNo}_${n}`;}
+    const provisional=!!document.getElementById('rm-provisional')?.checked;
+    if(provisional&&(pdate||sdate)){toast('가발주에는 입금일·출고일을 넣지 않습니다. 날짜를 비우거나 가발주 체크를 해제해 주세요.');return;}
     let documents;
     try{documents=readNewDocs('rm');}catch(error){toast(error.message);return;}
-    window._pendingRaw={cust,c,invNo,odate,pdate,sdate,note,items,documents};
+    window._pendingRaw={cust,c,invNo,odate,pdate,sdate,note,items,documents,provisional};
     _showRawConfirmModal();
   }
 }
 
 function _showRawConfirmModal(){
-  const {cust,invNo,odate,note,items,documents=[]}=window._pendingRaw;
+  const {cust,invNo,odate,note,items,documents=[],provisional}=window._pendingRaw;
   const noteEl=document.getElementById('raw-confirm-note');
-  if(noteEl){noteEl.textContent=note?'비고: '+note:'';noteEl.hidden=!note;}
+  const noteText=[provisional?'가발주로 등록합니다 (매출·미수 집계 제외)':'',note?'비고: '+note:''].filter(Boolean).join(' · ');
+  if(noteEl){noteEl.textContent=noteText;noteEl.hidden=!noteText;}
   const docsEl=document.getElementById('raw-confirm-docs');
   if(docsEl){docsEl.textContent=documents.length?`Drive 증빙 ${documents.length}개: `+documents.map(d=>`${d.type} · ${d.name}`).join(', '):'';docsEl.hidden=!documents.length;}
   const amounts=InvoiceAmounts.previewAmounts(items.map(it=>({...it,sales_type:it.salesType,ship_mode:it.shipMode??null})),window._editRawInvId?window._editRawBefore?.items||[]:[]);
@@ -2260,12 +2270,12 @@ function _showRawConfirmModal(){
 
 async function confirmRawSave(){
   if(_savingRaw||_savingRawUpload)return;
-  const {cust,c,invNo,odate,pdate,sdate,note,items,documents}=window._pendingRaw||{};
+  const {cust,c,invNo,odate,pdate,sdate,note,items,documents,provisional}=window._pendingRaw||{};
   if(!invNo)return;
   const saved=await persistRawInvoice(null,{
     no:invNo,customer:cust,mgr:c?.mgr||'',
     order_date:odate,pay_date:pdate,ship_date:sdate,
-    status:'Ordered',ship_status:'준비중',foc:0,note:note||''
+    status:provisional?'Provisional':'Ordered',ship_status:'준비중',foc:0,note:note||''
   },items,{documents});
   if(!saved)return;
   cm('m-raw-confirm');
@@ -2913,7 +2923,7 @@ function renderForecast(){
 
   // LOST 품목 집계 (바코드 기준)
   const lostMap={};
-  _invoices.forEach(inv=>{
+  _invoices.filter(v=>v.status!=='Provisional').forEach(inv=>{
     getInvItems(inv.id).filter(i=>i.sales_type==='Lost').forEach(it=>{
       const key=it.barcode||it.name;
       if(!lostMap[key])lostMap[key]={name:it.name,barcode:it.barcode||'',lostQty:0,lostAmt:0,orders:[]};
@@ -3214,7 +3224,7 @@ function filterCust(){
   if(!_custSort)window._custSort={col:'name',dir:'asc'};
   list=[...list].sort((a,b)=>{
     let va,vb;
-    if(_custSort.col==='rev'){va=_invoices.filter(i=>i.customer===a.name).reduce((s,v)=>s+itemsRev(getInvItems(v.id)),0);vb=_invoices.filter(i=>i.customer===b.name).reduce((s,v)=>s+itemsRev(getInvItems(v.id)),0);}
+    if(_custSort.col==='rev'){va=_invoices.filter(v=>v.status!=='Provisional').filter(i=>i.customer===a.name).reduce((s,v)=>s+itemsRev(getInvItems(v.id)),0);vb=_invoices.filter(v=>v.status!=='Provisional').filter(i=>i.customer===b.name).reduce((s,v)=>s+itemsRev(getInvItems(v.id)),0);}
     else if(_custSort.col==='supply_rate'){va=parseFloat(a.supply_rate)||0;vb=parseFloat(b.supply_rate)||0;}
     else{va=(a[_custSort.col]||'').toString().toLowerCase();vb=(b[_custSort.col]||'').toString().toLowerCase();}
     if(va<vb)return _custSort.dir==='asc'?-1:1;if(va>vb)return _custSort.dir==='asc'?1:-1;return 0;
@@ -3222,7 +3232,7 @@ function filterCust(){
   const isHold=c=>c.status==='보류';
   const active=list.filter(c=>!isHold(c)),held=list.filter(isHold);
   const row=c=>{
-    const invs=_invoices.filter(i=>i.customer===c.name);
+    const invs=_invoices.filter(v=>v.status!=='Provisional').filter(i=>i.customer===c.name);
     const rev=invs.reduce((a,v)=>a+itemsRev(getInvItems(v.id)),0);
     const cst=c.status||'거래중';
     const hold=isHold(c);
@@ -3359,9 +3369,9 @@ function buildCalendar(){
   const _now=new Date();_now.setHours(_now.getHours()+9);const today=_now.toISOString().slice(0,10);
   const moStr=String(mo+1).padStart(2,'0');
 
-  // 날짜별 매출 집계 (Paid 기준)
+  // 날짜별 매출 집계 (Paid 기준, 가발주 제외)
   const dayRevMap={};
-  _invoices.filter(v=>v.order_date&&v.order_date.startsWith(yr+'-'+moStr)).forEach(v=>{
+  _invoices.filter(v=>v.status!=='Provisional').filter(v=>v.order_date&&v.order_date.startsWith(yr+'-'+moStr)).forEach(v=>{
     const rev=itemsRev(getInvItems(v.id));
     if(getInvItems(v.id).some(i=>i.sales_type==='Paid'))dayRevMap[v.order_date]=(dayRevMap[v.order_date]||0)+rev;
   });
@@ -3376,7 +3386,7 @@ function buildCalendar(){
 
   // 발주일
   _invoices.filter(v=>v.order_date&&v.order_date.startsWith(yr+'-'+moStr)).forEach(v=>{
-    addEv(v.order_date,{type:'order',label:v.customer,color:'#2563EB',id:v.id});
+    addEv(v.order_date,{type:'order',label:v.status==='Provisional'?v.customer+' (가발주)':v.customer,color:v.status==='Provisional'?'#94A3B8':'#2563EB',id:v.id});
   });
   // 입고예정
   _stocks.filter(s=>s.date&&s.date.startsWith(yr+'-'+moStr)).forEach(s=>{
@@ -4285,7 +4295,7 @@ function renderCustAnalysis(){
 }
 
 function buildCustAnalysis(cust){
-  const invs=_invoices.filter(v=>v.customer===cust);
+  const invs=_invoices.filter(v=>v.status!=='Provisional').filter(v=>v.customer===cust);
   const items=_items.filter(i=>invs.find(v=>v.id===i.invoice_id));
 
   // 타입별 금액
@@ -4445,7 +4455,7 @@ function buildCustAnalysis(cust){
 function printCustReport(){
   const cust=_caSelected;
   if(!cust)return;
-  const invs=_invoices.filter(v=>v.customer===cust);
+  const invs=_invoices.filter(v=>v.status!=='Provisional').filter(v=>v.customer===cust);
   const items=_items.filter(i=>invs.find(v=>v.id===i.invoice_id));
 
   const paid=items.filter(i=>i.sales_type==='Paid').reduce((a,i)=>a+InvoiceAmounts.amount(i),0);
@@ -4891,7 +4901,7 @@ function buildProductList(){
 // 제품별 판매 요약 (invoice_items 바코드 기준, 접미사 제품은 원바코드 매칭도 포함)
 function pdSales(bc){
   const base=pdBase(bc);
-  const its=_items.filter(i=>{const b=String(i.barcode||'').trim();return b===bc||(bc!==base&&b===base);});
+  const its=_items.filter(i=>{const b=String(i.barcode||'').trim();return b===bc||(bc!==base&&b===base);}).filter(i=>_invoices.find(v=>v.id===i.invoice_id)?.status!=='Provisional');
   const paid=its.filter(i=>i.sales_type==='Paid');
   const qty=paid.reduce((a,i)=>a+(i.qty||0),0);
   const rev=paid.reduce((a,i)=>a+InvoiceAmounts.amount(i),0);

@@ -21,7 +21,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
 <link rel="stylesheet" href="style.css?v=20261109-consign-4"/>
 <link rel="stylesheet" href="request-editor.css?v=20260929-1">
-<script src="request-editor.js?v=20261109-free-close-1" defer></script>
+<script src="request-editor.js?v=20261207-provisional-1" defer></script>
 </head>
 <body>
   </div>
@@ -158,7 +158,7 @@
       <div class="fg"><label>출고 상태</label><select id="inv-ship"><option>준비중</option><option>출고완료</option><option>출고완료(증빙없음)</option></select></div>
     </div>
     <div class="frow c3">
-      <div class="fg"><label>Status</label><select id="inv-status"><option>Ordered</option><option>Paid</option><option>Closed</option><option>Cancelled</option></select></div>
+      <div class="fg"><label>Status</label><select id="inv-status"><option value="Provisional">Provisional (가발주)</option><option>Ordered</option><option>Paid</option><option>Closed</option><option>Cancelled</option></select></div>
       <div class="fg"><label>FOC 금액</label><input id="inv-foc" type="number" value="0"/></div>
       <div class="fg"><label id="inv-note-label" for="inv-note">메모</label><input id="inv-note"/></div>
     </div>
@@ -688,10 +688,10 @@
 <script src="drive-documents.js?v=20261103-new-invoice-docs-1"></script>
 <script src="invoice-amounts.js?v=20261027-ship-mode-1"></script>
 <script src="customer-prices.js?v=20261123-customer-retail-1"></script>
-<script src="dashboard-model.js?v=20261113-ship-month-1"></script>
+<script src="dashboard-model.js?v=20261207-provisional-1"></script>
 <script src="tax-ledger.js?v=20261002-tax-ledger-1"></script>
-<script src="consignment-settlement.js?v=20261109-consign-5"></script>
-<script src="dashboard-ui.js?v=20261109-consign-2"></script>
+<script src="consignment-settlement.js?v=20261207-provisional-1"></script>
+<script src="dashboard-ui.js?v=20261207-provisional-1"></script>
 <script src="sheet-sync-status.js?v=20260911-evidence-amount-1"></script>
 <script src="inventory-history.js?v=20260911-evidence-amount-1"></script>
 <script src="inventory-monthly.js?v=20260911-evidence-amount-1"></script>
@@ -712,7 +712,7 @@
 <script src="kr-b2c.js?v=20261203-kr-b2c-1"></script>
 <link rel="stylesheet" href="product-master.css?v=20260929-2">
 <script src="product-master.js?v=20260929-2"></script>
-  <script src="app.js?v=07974b78f892"></script>
+  <script src="app.js?v=7e2698dac236"></script>
 <script>globalThis.productMaster=ProductMaster.mount({document,client:sb});</script>
 <script>globalThis.teamTasks=TeamTasks.mount({document,sb,onMessage:message=>toast(message),collectorUrl:'https://claude.ai/artifact/2gimm24MrCNiNVf8cFXLss',routineUrl:'team-tasks-routine.txt?v=20261020-team-tasks-14'});</script>
 <script>globalThis.logistics=LogisticsPage.mountTab({document,client:sb,onMessage:m=>toast(m),pageUrl:'logistics.html'});</script>
