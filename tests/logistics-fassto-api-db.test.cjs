@@ -23,7 +23,7 @@ async function setup(){
  await db.exec(read('logistics-fassto.sql'));
  const sql=read('logistics-fassto-api.sql');await db.exec(sql);await db.exec(sql); // 다시 실행해도 안전
  await db.exec(`insert into approval_private.logistics_fassto_keys(key_hash,label_text) values (encode(sha256(convert_to('${KEY}','UTF8')),'hex'),'테스트');
-  insert into approval_private.logistics_fassto_settings(id,default_requester_email) values (1,'handler@entropymakeup.com');`);
+  insert into approval_private.logistics_fassto_settings(id,default_requester_email,create_requests) values (1,'handler@entropymakeup.com',true);`);
  const login=async n=>{await db.exec('reset role');await db.query("select set_config('request.jwt.claim.sub',$1,false),set_config('request.jwt.claim.session_id',$1,false)",[id(n)]);await db.exec('set role authenticated');};
  const asSystem=async()=>{await db.exec('reset role');await db.query("select set_config('request.jwt.claim.sub','',false)");};
  const asAnon=async()=>{await asSystem();await db.exec('set role anon');};
@@ -360,5 +360,42 @@ test('ingest: 사람이 만든 요청이라도 품목이 비어 있으면 파스
   await ingest([dlv({order_no:mine.fassto_order_no,items:[{product_code:'11111111111111',product_name:'가짜 상품',expires_on:'2029-01-01',qty:40}]})]);
   assert.equal((await db.query('select qty from logistics_request_items where request_id=$1',[mine.id])).rows[0].qty,30);
   assert.equal((await db.query('select count(*)::int n from logistics_request_comments where request_id=$1',[mine.id])).rows[0].n,1);
+ }finally{await db.close();}
+});
+
+test('새 요청 만들기 끔(기본값): 연결된 요청이 없는 FMS 출고는 건너뛰고, LG·대시보드 주문번호로 기존 요청에는 잇는다',async()=>{
+ const {db,ingest,req,create,login,asSystem}=await setup();
+ try{
+  await db.exec(`update approval_private.logistics_fassto_settings set create_requests=default where id=1`);
+  assert.equal((await db.query(`select create_requests from approval_private.logistics_fassto_settings where id=1`)).rows[0].create_requests,false);
+  // 연결할 요청이 없는 차량·택배 출고는 만들지 않는다(대시보드 주문번호여도)
+  await db.query(`insert into public.invoices(no) values ('RE_20261207')`);
+  const r1=await ingest([dlv({order_no:'RE_20261207'}),dlv({slip_no:'GG24OO261201000009',out_div:'parcel',order_no:'RE_20261207'})]);
+  assert.equal(r1.created,0);assert.equal(r1.skipped,2);
+  assert.equal((await db.query(`select count(*)::int n from logistics_requests`)).rows[0].n,0);
+  // 대시보드에서 만든 요청은 LG 주문번호로 잇는다
+  const a=await create({title:'LG 요청'});
+  const r2=await ingest([dlv({slip_no:'GG24OO261201000010',order_no:a.fassto_order_no})]);
+  assert.equal(r2.created,0);assert.equal(r2.updated,1);
+  assert.equal((await req('GG24OO261201000010')).id,a.id);
+  // 주문에 연결된 열린 요청이 하나뿐이면 대시보드 주문번호로 잇는다
+  const inv=(await db.query(`insert into public.invoices(no) values ('GD_20261207') returning id`)).rows[0].id;
+  const b=await create({title:'주문 연결 요청'});
+  await db.query(`update logistics_requests set invoice_id=$1 where id=$2`,[inv,b.id]);
+  await ingest([dlv({slip_no:'GG24OO261201000011',order_no:'GD_20261207'})]);
+  assert.equal((await req('GG24OO261201000011')).id,b.id);
+  // 같은 주문의 다음 FMS 출고는 이어 붙일 열린 요청이 없으니 건너뛴다
+  const r3=await ingest([dlv({slip_no:'GG24OO261201000012',order_no:'GD_20261207'})]);
+  assert.equal(r3.created,0);assert.equal(await req('GG24OO261201000012'),undefined);
+  // 열린 요청이 둘이면 어느 쪽인지 모르므로 잇지 않는다
+  const inv2=(await db.query(`insert into public.invoices(no) values ('HC_20261207') returning id`)).rows[0].id;
+  const c1=await create({title:'분할 1'}),c2=await create({title:'분할 2'});
+  await db.query(`update logistics_requests set invoice_id=$1 where id in ($2,$3)`,[inv2,c1.id,c2.id]);
+  await ingest([dlv({slip_no:'GG24OO261201000013',order_no:'HC_20261207'})]);
+  assert.equal(await req('GG24OO261201000013'),undefined);
+  // 출고완료된 요청에는 잇지 않는다
+  await login(3);await db.query(`update logistics_requests set status_code='shipped',result_text='차량 00가0000',shipped_on='2026-12-07' where id=$1`,[c1.id]);await asSystem();
+  await ingest([dlv({slip_no:'GG24OO261201000014',order_no:'HC_20261207'})]);
+  assert.equal((await req('GG24OO261201000014')).id,c2.id);
  }finally{await db.close();}
 });
