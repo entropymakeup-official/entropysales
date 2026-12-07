@@ -52,9 +52,12 @@
     return {rows,roundedRows:rowWon,displayTotal:totalWon,adjustment:totalWon-rowWon};
   }
   function summarizeSupply(invoices,items,period,customers){
-    const original=summarize(invoices,items,period);
-    const result=summarize(invoices.filter(i=>i.status!=='Cancelled'),items,period);
+    // 가발주(Provisional)는 확정 전 주문이라 매출에서 빼고 따로 보여 준다.
+    const provisional=summarize(invoices.filter(i=>i.status==='Provisional'),items,period);
+    const original=summarize(invoices.filter(i=>i.status!=='Provisional'),items,period);
+    const result=summarize(invoices.filter(i=>i.status!=='Cancelled'&&i.status!=='Provisional'),items,period);
     result.cancelledCount=original.rows.length-result.rows.length;
+    result.provisionalCount=provisional.rows.length;result.provisionalRevenue=provisional.revenue;
     result.recordedRevenue=result.revenue;result.revenue=0;result.pendingRevenue=0;
     result.byMonth=Object.fromEntries(result.months.map(m=>[m,0]));
     result.byCustomer=Object.create(null);result.byManager=Object.create(null);

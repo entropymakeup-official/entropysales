@@ -41,6 +41,16 @@ function settlementNeeds(draft){
  }
  return needs;
 }
+// 가발주(Provisional)는 확정 전 주문이라 입금일·출고일 없이 준비중으로만 둔다(sql/provisional-order-status.sql).
+function provisionalProblem(draft){
+ for(const op of draft.operations){
+  if(!isInvoiceOp(op))continue;
+  const values=op.action==='invoice'?op.invoice:op.values,before=op.action==='invoice'?op.before?.invoice:op.before,next={...(before||{}),...(values||{})};
+  if(next.status!=='Provisional')continue;
+  if(next.pay_date||next.ship_date||(next.ship_status||'준비중')!=='준비중')return '가발주에는 입금일·출고일을 넣지 않고 출고 상태는 준비중으로 둡니다. 발주가 확정되면 먼저 미입금(Ordered)으로 바꿔 주세요.';
+ }
+ return '';
+}
 const isEvidenceFor=need=>op=>op.table==='invoice_drive_documents'&&op.action==='insert'&&op.values?.invoice_id===need.invoiceId&&op.values?.type===need.type;
 const isInvoiceOp=op=>op.action==='invoice'||(op.table==='invoices'&&op.action==='update');
 function attachEvidence(draft,links,hasExisting,prepare,hasFile=()=>false){
@@ -112,9 +122,9 @@ function assign(draft,field,raw){
 }
 function input(field,index,label){
  const value=field.value??'',name=`data-field="${index}" aria-label="${esc(label||labels[field.key]||field.key)}"`,isInvoice=field.isInvoice;
- let options=field.key==='ship_status'?['준비중','출고완료','출고완료(증빙없음)']:field.key==='sales_type'?['Paid','FOC','GWP','Sample','Replacement','Lost']:field.key==='ship_mode'?['','Air','Sea']:field.key==='status'&&isInvoice?['Ordered','Paid','Closed','Cancelled']:field.type==='boolean'?['true','false']:null;
+ let options=field.key==='ship_status'?['준비중','출고완료','출고완료(증빙없음)']:field.key==='sales_type'?['Paid','FOC','GWP','Sample','Replacement','Lost']:field.key==='ship_mode'?['','Air','Sea']:field.key==='status'&&isInvoice?['Provisional','Ordered','Paid','Closed','Cancelled']:field.type==='boolean'?['true','false']:null;
  if(options&&!options.includes(String(value)))options=[String(value),...options];
- const control=options?`<select ${name}>${options.map(v=>`<option value="${esc(v)}"${String(value)===v?' selected':''}>${esc(field.key==='ship_mode'?shipModeText[v]??v:v==='true'?'예':v==='false'?'아니요':v)}</option>`).join('')}</select>`:
+ const control=options?`<select ${name}>${options.map(v=>`<option value="${esc(v)}"${String(value)===v?' selected':''}>${esc(field.key==='ship_mode'?shipModeText[v]??v:field.key==='status'&&v==='Provisional'?'Provisional (가발주)':v==='true'?'예':v==='false'?'아니요':v)}</option>`).join('')}</select>`:
  field.type==='text'?`<textarea ${name} rows="2">${esc(value)}</textarea>`:`<input ${name} type="${field.type}" step="any" value="${esc(value)}">`;
  return `<label>${esc(label||labels[field.key]||field.key)}${control}</label>`;
 }
@@ -146,6 +156,7 @@ async function open({document,request,client,submit,onSaved=()=>{},label,evidenc
    const error=dialog.querySelector('[data-error]');error.textContent='';
    try{
     sync();if(!draft.reason)throw Error('변경 사유를 입력해 주세요.');
+    const provisional=provisionalProblem(draft);if(provisional)throw Error(provisional);
     const operations=evidence?attachEvidence(draft,links,evidence.hasExisting,evidence.prepare,evidence.hasFile).operations:draft.operations;
     busy=true;for(const el of dialog.querySelectorAll('input,textarea,select,button'))el.disabled=true;
     let result;
@@ -161,5 +172,5 @@ async function open({document,request,client,submit,onSaved=()=>{},label,evidenc
  for(const type of ['keydown','paste'])dialog.addEventListener(type,event=>event.stopPropagation());
  draw();document.body.appendChild(dialog);dialog.showModal();activeDialog=dialog;dialog.querySelector('input,select,textarea')?.focus();return dialog;
 }
-return {prepareInvoice,fields,assign,open,settlementNeeds,attachEvidence};
+return {prepareInvoice,fields,assign,open,settlementNeeds,attachEvidence,provisionalProblem};
 });
