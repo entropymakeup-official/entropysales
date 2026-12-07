@@ -227,7 +227,7 @@ function renderForm(d,ctx){
  +fg('counterparty_text','상대 거래처·기관',`<input ${id('counterparty_text')} maxlength="${M.LIMITS.counterparty}" value="${esc(d.counterparty_text||'')}">`,true)
  +(type?'':'<p class="lg-hint lg-wide">종류를 고르면 그 종류에 필요한 칸이 나와요.</p>')
  +detailHtml+taxTools
- +(type?fg('flex_url',`Flex 문서 링크 <small>${flexReq?'필수 · Flex에 먼저 상신한 뒤 링크를 붙여 주세요':'선택'}</small>`,`<input ${id('flex_url')} maxlength="${M.LIMITS.flex}" value="${esc(d.flex_url||'')}" placeholder="https://flex.team/...">`,true):'')
+ +(type?fg('flex_url',`Flex 문서 링크 <small>${flexReq?'처리 전 필요 · 요청과 동시에 상신하고 링크는 나중에 붙여도 돼요':'선택'}</small>`,`<input ${id('flex_url')} maxlength="${M.LIMITS.flex}" value="${esc(d.flex_url||'')}" placeholder="https://flex.team/...">`,true):'')
  +(ctx.legacy?fg('amount_text','금액 <small>이전 요청</small>',`<input ${id('amount_text')} maxlength="${M.LIMITS.amount}" value="${esc(d.amount_text||'')}">`)
    +fg('issue_date','작성일·기준일 <small>이전 요청</small>',`<input type="date" ${id('issue_date')} value="${esc(d.issue_date||'')}">`):'')
  +fg('note_text','메모',`<textarea ${id('note_text')} maxlength="${M.LIMITS.note}">${esc(d.note_text||'')}</textarea>`,true)

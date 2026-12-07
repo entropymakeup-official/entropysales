@@ -138,6 +138,9 @@ $$;
 
 create or replace function approval_private.support_needs_flex(p_type text) returns boolean
 language sql immutable set search_path='' as $$ select p_type in ('tax_invoice','purchase_confirm','seal','payment'); $$;
+-- Flex 확인을 처리 단계로 옮긴 날. 이보다 먼저 올라온 요청은 Flex 없이도 처리할 수 있다.
+create or replace function approval_private.support_flex_since() returns timestamptz
+language sql immutable set search_path='' as $$ select timestamptz '2026-12-07 00:00:00+09'; $$;
 create or replace function approval_private.support_needs_result_file(p_type text) returns boolean
 language sql immutable set search_path='' as $$ select p_type in ('tax_invoice','purchase_confirm','certificate','business_doc','seal','payment'); $$;
 
@@ -169,7 +172,7 @@ begin
   end if;
   new.status_code := 'requested'; new.status_note_text := ''; new.result_text := ''; new.done_at := null;
   new.slack_ts := null; new.slack_state_code := 'pending'; new.created_at := now();
-  if approval_private.support_needs_flex(new.type_code) and new.flex_url = '' then raise exception 'SUPPORT_FLEX_REQUIRED'; end if;
+  -- Flex 링크는 등록 때가 아니라 처리 시작(처리중·완료) 때 확인한다. 요청과 Flex 상신을 동시에 진행할 수 있게.
   return new;
  end if;
 
@@ -193,11 +196,13 @@ begin
   end if;
  end if;
  if old.status_code = 'done' and summary_changed then raise exception 'SUPPORT_CLOSED'; end if;
- if new.type_code is distinct from old.type_code and approval_private.support_needs_flex(new.type_code) and new.flex_url = '' then
-  raise exception 'SUPPORT_FLEX_REQUIRED';
- end if;
  if status_changed then
   if not approval_private.support_transition_ok(old.status_code, new.status_code) then raise exception 'SUPPORT_BAD_TRANSITION'; end if;
+  -- 처리중·완료로 바꾸려면 Flex 링크가 있어야 한다. 규칙을 옮기기 전(2026-12-07)에 올라온 요청은 제외.
+  if new.status_code in ('in_progress','done') and approval_private.support_needs_flex(new.type_code) and new.flex_url = ''
+     and old.created_at >= approval_private.support_flex_since() then
+   raise exception 'SUPPORT_FLEX_REQUIRED';
+  end if;
   if (new.status_code = 'on_hold' or (old.status_code = 'done' and new.status_code = 'in_progress')) and new.status_note_text = '' then
    raise exception 'SUPPORT_NOTE_REQUIRED';
   end if;
@@ -352,6 +357,8 @@ grant execute on function approval_private.support_is_handler(),approval_private
 revoke all on function approval_private.support_details_stamp() from public,anon,authenticated;
 revoke all on function approval_private.support_needs_flex(text),approval_private.support_needs_result_file(text) from public,anon;
 grant execute on function approval_private.support_needs_flex(text),approval_private.support_needs_result_file(text) to authenticated;
+revoke all on function approval_private.support_flex_since() from public,anon;
+grant execute on function approval_private.support_flex_since() to authenticated;
 revoke all on function public.support_create_request(jsonb,jsonb) from public,anon;
 grant execute on function public.support_create_request(jsonb,jsonb) to authenticated;
 revoke all on function approval_private.support_requests_stamp(),approval_private.support_requests_log(),approval_private.support_files_stamp(),
