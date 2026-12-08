@@ -38,7 +38,8 @@ create table if not exists erp.kr_b2c_sync_runs (
  coverage_start_on date,
  coverage_end_on date,
  message_text text not null default '' check (length(message_text) <= 300),
- created_at timestamptz not null default now()
+ created_at timestamptz not null default now(),
+ check (status_code <> 'ok' or coverage_end_on is not null)
 );
 create index if not exists kr_b2c_sync_runs_idx on erp.kr_b2c_sync_runs(source_code, account_code, run_id desc);
 
@@ -85,14 +86,19 @@ begin
  if p_type = 'bool' then return jsonb_typeof(p_value) = 'boolean'; end if;
  if p_type = 'date' then
   if jsonb_typeof(p_value) <> 'string' or v !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then return false; end if;
-  return to_char(v::date, 'YYYY-MM-DD') = v;
+  begin
+   return to_char(v::date, 'YYYY-MM-DD') = v;
+  exception when others then return false;
+  end;
  end if;
  if p_type = 'ts' then
   if jsonb_typeof(p_value) <> 'string' or v !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\+09:00$' then return false; end if;
-  return to_char(left(v, 19)::timestamp, 'YYYY-MM-DD"T"HH24:MI:SS') = left(v, 19);
+  begin
+   return to_char(left(v, 19)::timestamp, 'YYYY-MM-DD"T"HH24:MI:SS') = left(v, 19);
+  exception when others then return false;
+  end;
  end if;
  return false;
-exception when others then return false;
 end; $$;
 
 -- 묶음 하나를 한 트랜잭션으로 반영. 한 행이라도 칸·형식이 틀리면 묶음 전체 거부(롤백).
@@ -180,7 +186,7 @@ create or replace view erp.kr_b2c_naver_product_orders as
   (data->>'dispatched_at')::timestamptz as dispatched_at, (data->>'delivered_at')::timestamptz as delivered_at,
   (data->>'decided_at')::timestamptz as decided_at, (data->>'cancel_completed_at')::timestamptz as cancel_completed_at,
   (data->>'return_completed_at')::timestamptz as return_completed_at,
-  (data->>'quantity')::integer as quantity, (data->>'unit_price')::bigint as unit_price,
+  (data->>'quantity')::bigint as quantity, (data->>'unit_price')::bigint as unit_price,
   (data->>'product_discount_amount')::bigint as product_discount_amount, (data->>'total_payment_amount')::bigint as total_payment_amount,
   (data->>'expected_settlement_amount')::bigint as expected_settlement_amount, (data->>'delivery_fee_amount')::bigint as delivery_fee_amount,
   revision, first_seen_at, updated_at
@@ -206,21 +212,21 @@ create or replace view erp.kr_b2c_cafe24_order_items as
   (data->>'purchase_confirmation_date')::timestamptz as purchase_confirmation_date, (data->>'cancel_date')::timestamptz as cancel_date,
   (data->>'refund_date')::timestamptz as refund_date, (data->>'return_confirmed_date')::timestamptz as return_confirmed_date,
   (data->>'paid')::boolean as paid, (data->>'canceled')::boolean as canceled,
-  (data->>'quantity')::integer as quantity, (data->>'product_price')::bigint as product_price, (data->>'option_price')::bigint as option_price,
+  (data->>'quantity')::bigint as quantity, (data->>'product_price')::bigint as product_price, (data->>'option_price')::bigint as option_price,
   (data->>'additional_discount_price')::bigint as additional_discount_price, (data->>'coupon_discount_price')::bigint as coupon_discount_price,
   (data->>'app_item_discount_amount')::bigint as app_item_discount_amount, (data->>'payment_amount')::bigint as payment_amount,
   revision, first_seen_at, updated_at
  from erp.kr_b2c_source_rows where source_code = 'CAFE24_ITEM';
 
 create or replace view erp.kr_b2c_fassto_outbounds as
- select row_key as slip_no, data->>'ord_no' as ord_no, data->>'shop_name' as shop_name, data->>'sales_channel' as sales_channel,
+ select account_code, row_key as slip_no, data->>'ord_no' as ord_no, data->>'shop_name' as shop_name, data->>'sales_channel' as sales_channel,
   data->>'out_div' as out_div, data->>'work_status' as work_status, data->>'parcel_name' as parcel_name,
   (data->>'ord_date')::date as ord_date, (data->>'done_at')::timestamptz as done_at, (data->>'has_invoice')::boolean as has_invoice,
   revision, first_seen_at, updated_at
  from erp.kr_b2c_source_rows where source_code = 'FASSTO_OUT';
 
 create or replace view erp.kr_b2c_fassto_outbound_items as
- select data->>'slip_no' as slip_no, data->>'product_code' as product_code, (data->>'quantity')::integer as quantity, revision, updated_at
+ select account_code, data->>'slip_no' as slip_no, data->>'product_code' as product_code, (data->>'quantity')::bigint as quantity, revision, updated_at
  from erp.kr_b2c_source_rows where source_code = 'FASSTO_ITEM';
 
 revoke all on erp.kr_b2c_naver_product_orders, erp.kr_b2c_naver_settlements, erp.kr_b2c_cafe24_order_items,
