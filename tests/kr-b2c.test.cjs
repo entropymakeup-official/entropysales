@@ -49,6 +49,8 @@ async function db(){
   create function auth.jwt() returns jsonb language sql stable as $$select coalesce(nullif(current_setting('request.jwt.claims',true),''),'{}')::jsonb$$;
   grant usage on schema auth to authenticated;grant execute on function auth.jwt(),auth.uid() to authenticated;
   create table erp.b2c_sync_keys(key_hash text primary key,is_active boolean not null default true);
+  create table erp.common_order_channel(order_channel_id bigint primary key,channel_code text not null);
+  create table erp.sales_channel_daily_metric(order_channel_id bigint not null,metric_on date not null,our_sales_amount numeric,order_count integer,cancel_count integer,sold_quantity integer,return_amount numeric);
   create function erp.b2c_sync_key_ok(p_key text) returns boolean language sql stable security definer set search_path='' as $$
    select coalesce(length(p_key) between 32 and 200,false) and exists(select 1 from erp.b2c_sync_keys k where k.is_active and k.key_hash=encode(sha256(convert_to(p_key,'UTF8')),'hex'));$$;`);
  await d.exec(fs.readFileSync(path.join(__dirname,'../sql/kr-b2c.sql'),'utf8'));
@@ -108,6 +110,30 @@ test('kr_b2c_ingest: key required, upsert with change history, new sellers uncla
   assert.equal(s.products[0].code,'P1');
   const out=Page.render(r,'ALL','month').html;
   assert.match(out,/합계 제외/);assert.match(out,/59,000원/);assert.match(out,/주문일 기준 관리 실적/);
+ }finally{await d.close();}
+});
+
+test('get_kr_b2c_sales: 쿠팡 로켓그로스 = ERP 쿠팡 일별 − 이지어드민 쿠팡(10053), 2025-04-01~2026-08-31만',async()=>{
+ const d=await db();
+ try{
+  await d.query('insert into erp.b2c_sync_keys(key_hash) values($1)',[hash]);
+  await d.exec(`insert into erp.common_order_channel values(1,'COUPANG'),(2,'SMARTSTORE');
+   insert into erp.sales_channel_daily_metric values(1,'2026-08-02',100000,10,1,12,null),(1,'2026-09-02',50000,5,0,5,null),(2,'2026-08-02',70000,7,0,7,null),(1,'2025-03-31',90000,9,0,9,null);`);
+  await d.exec('set role anon');
+  await d.query('select public.kr_b2c_ingest($1,$2::jsonb)',[KEY,JSON.stringify(input([
+   line({manage_no:'7',product_manage_no:'71',order_number:'C-1',seller_code:'10053',seller_name:'쿠팡',ordered_on:'2026-08-02',collected_on:'2026-08-02',sale_amount:30000,product_qty:3}),
+   line({manage_no:'8',product_manage_no:'81',order_number:'C-2',seller_code:'10053',seller_name:'쿠팡',ordered_on:'2026-09-02',collected_on:'2026-09-02',sale_amount:50000,product_qty:5}),
+  ],'f',{coverage_start_on:'2026-08-01',coverage_end_on:'2026-09-30'}))]);
+  await d.exec('reset role');
+  await d.query("select set_config('request.jwt.claim.sub',$1,false),set_config('request.jwt.claims',$2,false)",['00000000-0000-0000-0000-000000000001',JSON.stringify({email:'member@entropymakeup.com'})]);
+  await d.exec('set role authenticated');
+  const r=(await d.query("select public.get_kr_b2c_sales('2025-03-01','2026-09-30') r")).rows[0].r;
+  const rg=r.daily.filter(x=>x.s==='ERP_COUPANG_RG').map(x=>[x.d,Number(x.rev),Number(x.orders),Number(x.units),Number(x.canceled)]);
+  assert.deepEqual(rg,[['2026-08-02',70000,8,9,1]],'100000−30000, 주문 (10−1)−1, 수량 12−3. 9월·2025-03은 기간 밖, 스마트스토어는 안 섞임');
+  const seller=r.sellers.find(x=>x.code==='ERP_COUPANG_RG');assert.deepEqual([seller.type,seller.brand],['A','엔트로피']);
+  const s=M.summarize(r,'ALL','month');
+  assert.equal(s.total.rev,70000+30000+50000,'로켓그로스도 합계에 들어감');
+  assert.equal(s.products.some(p=>p.sellers.includes('쿠팡 로켓그로스(ERP)')),false);
  }finally{await d.close();}
 });
 

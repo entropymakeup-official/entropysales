@@ -7,7 +7,7 @@ begin;
 -- 판매처 분류표. 유형: A 위탁판매, B 공구·라이브, C 판매분 정산, D 사입·직매입, N 비매출, X 해외. 유형이 비면 '미분류'.
 -- 관리 실적 합계에는 A·B만 넣는다. C·D는 매출 근거가 마감자료·계산서라 이지어드민 행은 참고로만 보여 준다.
 create table if not exists erp.kr_b2c_sellers (
- seller_code text primary key check (seller_code ~ '^[0-9]{1,10}$'),
+ seller_code text primary key check (seller_code ~ '^([0-9]{1,10}|ERP_[A-Z_]{2,30})$'),
  seller_name text not null check (length(seller_name) between 1 and 100),
  brand_text text check (brand_text is null or length(brand_text) <= 40),
  type_code text check (type_code is null or type_code in ('A','B','C','D','N','X')),
@@ -161,6 +161,14 @@ insert into erp.kr_b2c_sellers(seller_code,seller_name,brand_text,type_code,note
  ('10188','Nedali(일본)',null,'X','사용자 승인 2026-12-04(2025년 원본)')
 on conflict (seller_code) do nothing;
 
+-- 이지어드민에 주문이 없는 판매처(ERP 자료로 채움). 코드는 ERP_로 시작해 이지어드민 판매처 코드와 겹치지 않는다.
+-- 쿠팡 로켓그로스: 쿠팡 창고에서 바로 나가 이지어드민에는 재고 이동(10097, N)만 남는다. 2026-12-08 사용자 지정.
+alter table erp.kr_b2c_sellers drop constraint if exists kr_b2c_sellers_seller_code_check;
+alter table erp.kr_b2c_sellers add constraint kr_b2c_sellers_seller_code_check check (seller_code ~ '^([0-9]{1,10}|ERP_[A-Z_]{2,30})$');
+insert into erp.kr_b2c_sellers(seller_code,seller_name,brand_text,type_code,note_text) values
+ ('ERP_COUPANG_RG','쿠팡 로켓그로스(ERP)','엔트로피','A','ERP 쿠팡 일별 매출 − 이지어드민 쿠팡(10053). 사용자 지정 2026-12-08')
+on conflict (seller_code) do nothing;
+
 create or replace function erp.kr_b2c_line_record(l erp.kr_b2c_order_lines) returns jsonb
 language sql immutable set search_path='' as $$
  select jsonb_build_object('seller_code',l.seller_code,'order_number',l.order_number,'order_detail_number',l.order_detail_number,
@@ -258,6 +266,21 @@ begin
    count(*) filter(where not all_canceled and rev=0) zero,
    count(*) filter(where all_canceled) canceled
   from orders group by ordered_on,seller_code
+ ), rg_erp as (
+  -- 쿠팡 로켓그로스(ERP_COUPANG_RG): ERP 쿠팡 일별 지표(WING 기준, 로켓그로스+판매자배송)에서 이지어드민 쿠팡(10053, 판매자배송)을 날짜별로 뺀다.
+  -- 2025-04-01~2026-08-31만 쓴다. 2026-09부터는 로켓그로스 재고가 없어 ERP와 이지어드민 쿠팡이 같고, ERP 자료는 2026-10까지다.
+  -- 매출 = ERP 주문금액 − 취소금액, 주문 = 주문 수 − 취소 수, 수량 = ERP 판매수량. 상품 순위에는 안 들어간다.
+  select m.metric_on d,sum(coalesce(m.our_sales_amount,0)) rev,sum(coalesce(m.return_amount,0)) refund,sum(coalesce(m.sold_quantity,0)) units,
+   sum(coalesce(m.order_count,0)-coalesce(m.cancel_count,0)) orders,sum(coalesce(m.cancel_count,0)) canceled
+  from erp.sales_channel_daily_metric m join erp.common_order_channel c on c.order_channel_id=m.order_channel_id
+  where c.channel_code='COUPANG' and m.metric_on between greatest(p_start,date '2025-04-01') and least(p_end,date '2026-08-31')
+  group by m.metric_on
+ ), daily_all as (
+  select d,s,rev,refund,units,orders,zero,canceled from daily
+  union all
+  select e.d,'ERP_COUPANG_RG',e.rev-coalesce(z.rev,0),greatest(e.refund-coalesce(z.refund,0),0),e.units-coalesce(z.units,0),
+   e.orders-coalesce(z.orders,0),0,greatest(e.canceled-coalesce(z.canceled,0),0)
+  from rg_erp e left join daily z on z.d=e.d and z.s='10053'
  ), products as (
   select seller_code s,coalesce(nullif(product_code,''),'(코드 없음)') code,max(product_name) name,
    sum(sale_amount) rev,sum(product_qty) units,count(distinct order_number) orders
@@ -268,7 +291,7 @@ begin
   'coverage',coalesce((select jsonb_agg(jsonb_build_object('start',s,'end',e) order by s) from (select distinct coverage_start_on s,coverage_end_on e from erp.kr_b2c_import_files where basis_code='collected') c),'[]'),
   'loaded_at',(select max(loaded_at) from erp.kr_b2c_import_files),
   'sellers',coalesce((select jsonb_agg(jsonb_build_object('code',seller_code,'name',seller_name,'brand',brand_text,'type',type_code,'dormant',is_dormant) order by seller_code) from erp.kr_b2c_sellers),'[]'),
-  'daily',coalesce((select jsonb_agg(jsonb_build_object('d',d,'s',s,'rev',rev,'refund',refund,'units',units,'orders',orders,'zero',zero,'canceled',canceled) order by d,s) from daily),'[]'),
+  'daily',coalesce((select jsonb_agg(jsonb_build_object('d',d,'s',s,'rev',rev,'refund',refund,'units',units,'orders',orders,'zero',zero,'canceled',canceled) order by d,s) from daily_all),'[]'),
   'products',coalesce((select jsonb_agg(jsonb_build_object('s',s,'code',code,'name',name,'rev',rev,'units',units,'orders',orders) order by rev desc) from products),'[]')
  ) into result;
  return result;
