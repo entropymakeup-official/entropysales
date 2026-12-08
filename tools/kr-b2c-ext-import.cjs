@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 'use strict';
 // 국내 B2C: 이지어드민을 거치지 않는 판매처 주문 → 운영 DB(erp.kr_b2c_ext_lines).
-// 무신사 MFS(무신사 창고 출고)와 무신사 모란디파크 스토어(2026-09-19부터 이지어드민 등록 중단)를 읽는다. 같은 주문이 이지어드민에 있으면 조회할 때 이 행은 안 쓰므로 내보낸 행을 모두 넣어도 된다.
-// 쓰는 법: node tools/kr-b2c-ext-import.cjs <musinsa-mfs|musinsa-morandi> <주문내역.xls> [<주문내역.xls> …] [--dry-run]
+// 무신사 MFS(무신사 창고 출고), 무신사 모란디파크 스토어(2026-09-19부터 이지어드민 등록 중단), 카카오 선물하기 월 거래내역서(2026-09-18부터 이지어드민 등록 중단)를 읽는다. 같은 주문이 이지어드민에 있으면 조회할 때 이 행은 안 쓰므로 내보낸 행을 모두 넣어도 된다.
+// 쓰는 법: node tools/kr-b2c-ext-import.cjs <musinsa-mfs|musinsa-morandi|kakao-gift> <파일> [<파일> …] [--dry-run]
 //  musinsa-mfs: 무신사 파트너센터(엔트로피 계정) > 주문/배송 > MFS주문 내역.
 //  musinsa-morandi: 무신사 파트너센터(모란디파크 계정) > 주문/배송 > 주문내역.
 //  두 화면 모두 한 달씩 조회해 모든 행을 불러온 뒤 '내보내기'로 받은 엑셀(SpreadsheetML).
+//  kakao-gift: 에스엘라이프에 보내는 '엔트로피메이크업 거래내역서'(xlsx). 일별 수량·매출 칸이 있는 양식은 날짜별로,
+//   상품별 월 합계만 있는 양식(거래명세표)은 DATE 칸 날짜(월말)로 넣는다. 금액 = 매출(선물하기 판매가), 매입가·수수료는 안 씀.
 //  금액 = 판매가 × 수량(이지어드민 무신사 상품별판매금액과 같은 기준, 무신사 부담 할인·적립금은 빼지 않음).
 //  주문취소·결제오류, 출고 전 환불완료 = 취소. 출고 뒤 환불완료 = 환불(금액 전체).
 //  주문자·수령자 등 개인 정보 열은 읽지 않는다. 여러 파일에 같은 주문일련번호가 있으면 뒤 파일 값을 쓴다.
@@ -33,6 +35,68 @@ function parseSpreadsheetMl(text){
 }
 
 const num=v=>{const s=String(v??'').replace(/,/g,'').trim();return s===''?NaN:Number(s);};
+
+let XLSX_;
+function readXlsxGrid(buf){
+ const X=XLSX_||(XLSX_=require('xlsx'));
+ const wb=X.read(buf,{type:'buffer'});
+ return X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,defval:''});
+}
+const cellText=v=>String(v??'').replace(/\s+/g,' ').trim();
+const excelDate=v=>{
+ if(typeof v==='number'&&v>40000&&v<80000)return new Date(Date.UTC(1899,11,30)+Math.round(v)*86400000).toISOString().slice(0,10);
+ const m=/^(\d{4})[.-](\d{1,2})[.-](\d{1,2})/.exec(cellText(v));
+ return m?`${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`:null;
+};
+const zeroIfBlank=v=>cellText(v)===''?0:num(v);
+
+// 카카오 선물하기 거래내역서(첫 시트 2차원 배열) → 판매처 행.
+function buildKakaoGift(grid){
+ const lines=[],errors=[];
+ const line=(day,code,name,qty,sale)=>({line_id:`KG-${day.replace(/-/g,'')}-${code}`,order_id:`KG-${day.slice(0,7).replace('-','')}`,ordered_on:day,
+  product_code:'K:'+code,product_name:cellText(name).slice(0,300),quantity:qty,sale_amount:Math.round(sale),refund_amount:0,canceled:false,status_text:'거래내역서'});
+ const daily=grid.findIndex(r=>/상품코드/.test(cellText(r[0]))&&r.some(v=>cellText(v)==='합계'));
+ if(daily>=0){
+  const title=grid.slice(0,daily).map(r=>r.map(cellText).join(' ')).join(' ');
+  const ym=/(\d{4})년\s*(\d{1,2})월/.exec(title);
+  if(!ym)return {lines,errors:['카카오 거래내역서: 제목에서 연월을 못 찾음']};
+  const head=grid[daily].map(cellText),sub=(grid[daily+1]||[]).map(cellText);
+  const total=head.indexOf('합계');
+  const days=[];head.forEach((h,c)=>{const d=/^(\d{1,2})일$/.exec(h);if(d)days.push({d:+d[1],c});});
+  if(sub[total]!=='수량'||sub[total+1]!=='매출'||!days.length||days.some(x=>sub[x.c]!=='수량'||sub[x.c+1]!=='매출'))return {lines,errors:['카카오 거래내역서: 일별 수량·매출 칸을 못 읽음']};
+  const last=new Date(Date.UTC(+ym[1],+ym[2],0)).getUTCDate();
+  for(const r of grid.slice(daily+2)){
+   const code=cellText(r[0]);if(!code)continue;
+   if(!/^\d{1,20}$/.test(code)){errors.push(`상품코드 ${code}: 숫자가 아님`);continue;}
+   let q=0,s=0;const tq=zeroIfBlank(r[total]),ts=zeroIfBlank(r[total+1]);
+   for(const {d,c} of days){
+    const qty=zeroIfBlank(r[c]),sale=zeroIfBlank(r[c+1]);
+    if(!Number.isInteger(qty)||qty<0||!Number.isFinite(sale)||d>last){errors.push(`상품코드 ${code} ${d}일: 수량·매출을 못 읽음`);continue;}
+    if(!qty&&!sale)continue;
+    q+=qty;s+=sale;lines.push(line(`${ym[1]}-${ym[2].padStart(2,'0')}-${String(d).padStart(2,'0')}`,code,r[1],qty,sale));
+   }
+   if(q!==tq||Math.round(s)!==Math.round(ts))errors.push(`상품코드 ${code}: 일별 합(${q}개 ${s}원)이 합계(${tq}개 ${ts}원)와 다름`);
+  }
+  return {lines,errors};
+ }
+ const h=grid.findIndex(r=>r.some(v=>cellText(v)==='REF')&&r.some(v=>cellText(v)==='매출액'));
+ if(h<0)return {lines,errors:['카카오 거래내역서 양식을 못 알아봄(일별 합계 칸이나 REF·매출액 머리글이 없음)']};
+ const head=grid[h].map(cellText);
+ const cRef=head.indexOf('REF'),cName=head.findIndex(v=>/^ITEM/.test(v)),cQty=head.indexOf('출고 수량'),cSale=head.indexOf('매출액'),cBrand=cRef-1;
+ let day=null;
+ for(const r of grid.slice(0,h)){const c=r.findIndex(v=>cellText(v)==='DATE');if(c>=0){const n=grid[grid.indexOf(r)+1];day=n&&excelDate(n[c]);break;}}
+ if(!day||cName<0||cQty<0)return {lines,errors:['카카오 거래내역서: DATE·ITEM·출고 수량 칸을 못 찾음']};
+ let sum=0,totalSale=null;
+ for(const r of grid.slice(h+1)){
+  if(cellText(r[cBrand])==='TOTAL'){totalSale=num(r[cSale]);break;}
+  const code=cellText(r[cRef]);if(!code)continue;
+  const qty=num(r[cQty]),sale=num(r[cSale]);
+  if(!/^\d{1,20}$/.test(code)||!Number.isInteger(qty)||qty<0||!Number.isFinite(sale)){errors.push(`REF ${code}: 수량·매출액을 못 읽음`);continue;}
+  sum+=sale;lines.push(line(day,code,r[cName],qty,sale));
+ }
+ if(totalSale===null||Math.round(sum)!==Math.round(totalSale))errors.push(`카카오 거래내역서: 상품 합(${sum}원)이 TOTAL(${totalSale}원)과 다름`);
+ return {lines,errors};
+}
 const PRE_SHIP=new Set(['결제완료','상품준비중','출고처리중','주문접수','결제대기']);
 
 function buildMusinsa(rows,{logistics}={}){
@@ -60,6 +124,7 @@ const buildMusinsaMfs=rows=>buildMusinsa(rows,{logistics:'MFS'});
 const SOURCES={
  'musinsa-mfs':{seller:'EXT_MUSINSA_MFS',build:buildMusinsaMfs},
  'musinsa-morandi':{seller:'EXT_MUSINSA_MORANDI',build:rows=>buildMusinsa(rows)},
+ 'kakao-gift':{seller:'EXT_KAKAO_GIFT',build:buildKakaoGift,read:readXlsxGrid},
 };
 
 function mergeLines(list){
@@ -77,7 +142,7 @@ function monthly(lines){
 function parseArgs(argv){
  const o={source:null,files:[],dryRun:false};
  for(const a of argv){if(a==='--dry-run')o.dryRun=true;else if(a.startsWith('--'))throw new Error('모르는 옵션: '+a);else if(!o.source)o.source=a;else o.files.push(a);}
- if(!o.source||!SOURCES[o.source]||!o.files.length)throw new Error('사용: kr-b2c-ext-import.cjs <musinsa-mfs|musinsa-morandi> <주문내역.xls> [...] [--dry-run]');
+ if(!o.source||!SOURCES[o.source]||!o.files.length)throw new Error('사용: kr-b2c-ext-import.cjs <musinsa-mfs|musinsa-morandi|kakao-gift> <파일> [...] [--dry-run]');
  return o;
 }
 
@@ -87,7 +152,7 @@ async function run({source,files,dryRun=false,dir=S.defaultDir(),fetch=globalThi
  const src=SOURCES[source];if(!src)throw new Error('모르는 자료: '+source);
  const all=[],errors=[];
  for(const f of files){
-  const r=src.build(parseSpreadsheetMl(fs.readFileSync(f,'utf8')));
+  const r=src.build(src.read?src.read(fs.readFileSync(f)):parseSpreadsheetMl(fs.readFileSync(f,'utf8')));
   for(const e of r.errors)errors.push(`${path.basename(f)}: ${e}`);
   all.push(...r.lines);
  }
@@ -116,4 +181,4 @@ if(require.main===module){
  let a;try{a=parseArgs(process.argv.slice(2));}catch(e){console.error(e.message);process.exit(2);}
  run(a).catch(e=>{console.error('실패: '+e.message);process.exitCode=1;});
 }
-module.exports={run,parseArgs,parseSpreadsheetMl,buildMusinsa,buildMusinsaMfs,mergeLines,monthly,SOURCES};
+module.exports={run,parseArgs,parseSpreadsheetMl,buildMusinsa,buildMusinsaMfs,buildKakaoGift,mergeLines,monthly,SOURCES};
