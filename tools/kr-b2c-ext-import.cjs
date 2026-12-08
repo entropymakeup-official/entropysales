@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 'use strict';
 // 국내 B2C: 이지어드민을 거치지 않는 판매처 주문 → 운영 DB(erp.kr_b2c_ext_lines).
-// 지금은 무신사 MFS(무신사 창고 출고)만 읽는다. 같은 주문이 이지어드민에 있으면 조회할 때 이 행은 안 쓰므로 내보낸 행을 모두 넣어도 된다.
-// 쓰는 법: node tools/kr-b2c-ext-import.cjs musinsa-mfs <MFS주문내역.xls> [<MFS주문내역.xls> …] [--dry-run]
-//  파일: 무신사 파트너센터 > 주문/배송 > MFS주문 내역에서 한 달씩 조회해 모든 행을 불러온 뒤 '내보내기'로 받은 엑셀(SpreadsheetML).
+// 무신사 MFS(무신사 창고 출고)와 무신사 모란디파크 스토어(2026-09-19부터 이지어드민 등록 중단)를 읽는다. 같은 주문이 이지어드민에 있으면 조회할 때 이 행은 안 쓰므로 내보낸 행을 모두 넣어도 된다.
+// 쓰는 법: node tools/kr-b2c-ext-import.cjs <musinsa-mfs|musinsa-morandi> <주문내역.xls> [<주문내역.xls> …] [--dry-run]
+//  musinsa-mfs: 무신사 파트너센터(엔트로피 계정) > 주문/배송 > MFS주문 내역.
+//  musinsa-morandi: 무신사 파트너센터(모란디파크 계정) > 주문/배송 > 주문내역.
+//  두 화면 모두 한 달씩 조회해 모든 행을 불러온 뒤 '내보내기'로 받은 엑셀(SpreadsheetML).
 //  금액 = 판매가 × 수량(이지어드민 무신사 상품별판매금액과 같은 기준, 무신사 부담 할인·적립금은 빼지 않음).
 //  주문취소·결제오류, 출고 전 환불완료 = 취소. 출고 뒤 환불완료 = 환불(금액 전체).
 //  주문자·수령자 등 개인 정보 열은 읽지 않는다. 여러 파일에 같은 주문일련번호가 있으면 뒤 파일 값을 쓴다.
@@ -33,16 +35,16 @@ function parseSpreadsheetMl(text){
 const num=v=>{const s=String(v??'').replace(/,/g,'').trim();return s===''?NaN:Number(s);};
 const PRE_SHIP=new Set(['결제완료','상품준비중','출고처리중','주문접수','결제대기']);
 
-function buildMusinsaMfs(rows){
+function buildMusinsa(rows,{logistics}={}){
  const lines=[],errors=[];
  const need=['주문일시','주문번호','주문일련번호','주문상태','상품번호','상품명','수량','판매가'];
- if(rows.length){const miss=need.filter(h=>!(h in rows[0]));if(miss.length)return {lines,errors:['MFS 주문내역 열이 없음: '+miss.join(', ')]};}
+ if(rows.length){const miss=need.filter(h=>!(h in rows[0]));if(miss.length)return {lines,errors:['무신사 주문내역 열이 없음: '+miss.join(', ')]};}
  for(const r of rows){
   const id=String(r['주문일련번호']).trim(),oid=String(r['주문번호']).trim();
   const m=/^(\d{4})[.-](\d{2})[.-](\d{2})/.exec(r['주문일시']);
   const qty=num(r['수량']),price=num(r['판매가']);
   if(!/^\d{1,40}$/.test(id)||!/^\d{1,40}$/.test(oid)||!m||!Number.isInteger(qty)||qty<0||!Number.isFinite(price)){errors.push(`주문일련번호 ${id||'(없음)'}: 번호·주문일·수량·판매가를 읽지 못함`);continue;}
-  if(r['물류 유형']&&r['물류 유형']!=='MFS'){errors.push(`주문일련번호 ${id}: 물류 유형이 MFS가 아님(${r['물류 유형']})`);continue;}
+  if(logistics&&r['물류 유형']&&r['물류 유형']!==logistics){errors.push(`주문일련번호 ${id}: 물류 유형이 ${logistics}가 아님(${r['물류 유형']})`);continue;}
   const st=String(r['주문상태']).trim(),claim=String(r['클레임상태']||'').trim();
   const refunded=claim==='환불완료';
   const canceled=st==='주문취소'||st==='결제오류'||claim==='주문취소'||(refunded&&PRE_SHIP.has(st));
@@ -54,7 +56,11 @@ function buildMusinsaMfs(rows){
  return {lines,errors};
 }
 
-const SOURCES={'musinsa-mfs':{seller:'EXT_MUSINSA_MFS',build:buildMusinsaMfs}};
+const buildMusinsaMfs=rows=>buildMusinsa(rows,{logistics:'MFS'});
+const SOURCES={
+ 'musinsa-mfs':{seller:'EXT_MUSINSA_MFS',build:buildMusinsaMfs},
+ 'musinsa-morandi':{seller:'EXT_MUSINSA_MORANDI',build:rows=>buildMusinsa(rows)},
+};
 
 function mergeLines(list){
  const by=new Map();for(const l of list)by.set(l.line_id,l);
@@ -71,7 +77,7 @@ function monthly(lines){
 function parseArgs(argv){
  const o={source:null,files:[],dryRun:false};
  for(const a of argv){if(a==='--dry-run')o.dryRun=true;else if(a.startsWith('--'))throw new Error('모르는 옵션: '+a);else if(!o.source)o.source=a;else o.files.push(a);}
- if(!o.source||!SOURCES[o.source]||!o.files.length)throw new Error('사용: kr-b2c-ext-import.cjs musinsa-mfs <MFS주문내역.xls> [...] [--dry-run]');
+ if(!o.source||!SOURCES[o.source]||!o.files.length)throw new Error('사용: kr-b2c-ext-import.cjs <musinsa-mfs|musinsa-morandi> <주문내역.xls> [...] [--dry-run]');
  return o;
 }
 
@@ -110,4 +116,4 @@ if(require.main===module){
  let a;try{a=parseArgs(process.argv.slice(2));}catch(e){console.error(e.message);process.exit(2);}
  run(a).catch(e=>{console.error('실패: '+e.message);process.exitCode=1;});
 }
-module.exports={run,parseArgs,parseSpreadsheetMl,buildMusinsaMfs,mergeLines,monthly};
+module.exports={run,parseArgs,parseSpreadsheetMl,buildMusinsa,buildMusinsaMfs,mergeLines,monthly,SOURCES};
