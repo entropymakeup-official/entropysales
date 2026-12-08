@@ -36,7 +36,7 @@ function createApi(client,{uuid,now=()=>Date.now()}={}){
  const need=async q=>{const {data,error}=await q;if(error)throw new Error(error.message||String(error));return data;};
  return {
   async loadAll(){
-   // select는 1000행에서 잘리므로 열린 요청과 최근 180일 닫힌 요청을 따로 받는다. 첨부는 RLS가 요청자·담당자 것만 준다.
+   // select는 1000행에서 잘리므로 열린 요청과 최근 180일 닫힌 요청을 따로 받는다. 첨부·상세는 회사 계정 전원이 읽는다.
    const cutoff=new Date(now()-180*DAY).toISOString();
    const [open,closed,handlers,people,invoices]=await Promise.all([
     need(client.from(T).select('*').in('status_code',M.OPEN).order('created_at',{ascending:false}).limit(1000)),
@@ -153,7 +153,6 @@ function renderDetail(r,ctx){
  const people=[...(ctx.people||[]),...(ctx.handlers||[])];
  const me=String(ctx.email||'').toLowerCase();
  const owner=me===String(r.requester_email||'').toLowerCase();
- const canSeeFiles=ctx.isHandler||owner;
  const next=M.allowedNext({isHandler:ctx.isHandler,isOwner:owner,from:r.status_code});
  const files=(ctx.files||[]).filter(f=>f.request_id===r.id);
  const inv=(ctx.invoices||[]).find(i=>i.id===r.invoice_id);
@@ -175,8 +174,7 @@ function renderDetail(r,ctx){
  +`${field('연결 주문',inv?`${inv.no} ${inv.customer||''}`:(r.invoice_id?'목록에 없는 주문':''))}${field('요청 내용',r.note_text,' lg-wide')}`
  +`${field('요약',r.summary_text,' lg-wide')}<div class="lg-f lg-wide"><dt>Flex</dt><dd>${flexOk(r.flex_url)?`<a href="${esc(r.flex_url)}" target="_blank" rel="noopener noreferrer">Flex 문서 열기</a>`:'-'}</dd></div>`
  +`${field('결과(승인번호 등)',r.result_text,' lg-wide')}${r.done_at?field('완료',kstTime(r.done_at)):''}${r.status_note_text?field('사유',r.status_note_text,' lg-wide'):''}</dl>`
- +`<section class="lg-sec"><h3>상세</h3>${!(ctx.isHandler||owner)?'<p class="lg-muted">상세는 요청자와 경영지원 담당자만 볼 수 있어요.</p>'
-   :ctx.details==null?'<p class="lg-muted">상세 없음(이전 요청)</p>'
+ +`<section class="lg-sec"><h3>상세</h3>${ctx.details==null?'<p class="lg-muted">상세 없음(이전 요청)</p>'
    :`<dl class="lg-fields">${M.visibleFields(r.type_code,ctx.details,r).map(f=>{const t=fieldText(f,ctx.details[f.key],ctx.invoices);return t?field(f.label,t,f.kind==='textarea'?' lg-wide':''):'';}).join('')||'<p class="lg-muted">적힌 상세가 없어요.</p>'}</dl>`}</section>`
  +((next.length||canEdit||canResult)?`<section class="lg-sec"><h3>처리</h3><div class="lg-actions">${next.map(to=>`<button type="button" class="btn${pendingTo===to?' btn-primary':''}" data-to="${esc(to)}">${esc(M.STATUSES[to])}</button>`).join('')}`
   +`${canEdit?'<button type="button" class="btn" data-act="edit-summary"><i class="ti ti-pencil"></i> 요약 수정</button>':''}${canResult?'<button type="button" class="btn" data-act="edit-result">결과 수정</button>':''}</div>`
@@ -184,10 +182,9 @@ function renderDetail(r,ctx){
   +(ctx.isHandler&&next.includes('done')&&!fileType?'<p class="lg-hint">이 종류는 완료할 때 처리 결과를 적으면 완료돼요.</p>':'')
   +renderPending(r,ctx.pending)+`</section>`:'')
  +(ctx.error?`<p class="lg-error" role="alert">${esc(ctx.error)}</p>`:'')
- +`<section class="lg-sec"><h3>첨부${canSeeFiles?` <span class="lg-count">${files.length}</span>`:''}</h3>`
- +(canSeeFiles?`<ul class="lg-files">${files.map(f=>`<li><button type="button" class="lg-link" data-file="${esc(f.id)}"><i class="ti ti-file${f.kind_code==='result'?'-check':''}"></i> ${esc(M.FILE_KINDS[f.kind_code]||'기타')} · ${esc(f.name_text)}</button> <span class="lg-muted">${esc(sizeText(f.size_bytes))}</span>${canDelFile(f)?` <button type="button" class="btn btn-sm" data-file-del="${esc(f.id)}" aria-label="${esc(f.name_text)} 지우기">지우기</button>`:''}</li>`).join('')||'<li class="lg-muted">첨부가 없어요.</li>'}</ul>`
-  +(canUpload?`<div class="lg-upload"><select id="sp-file-kind" aria-label="올릴 파일 종류">${opt(M.fileKindsFor(ctx.isHandler),ctx.isHandler&&!closed&&r.status_code!=='requested'?'result':'request')}</select><label class="btn"><input type="file" id="sp-file-input" data-act="file" class="lg-sr"><i class="ti ti-upload"></i> 파일 올리기</label><span class="lg-muted">파일당 20MB, 요청당 10개까지</span></div>`:'')
-  :'<p class="lg-muted">첨부는 요청자와 경영지원 담당자만 볼 수 있어요.</p>')+`</section>`
+ +`<section class="lg-sec"><h3>첨부 <span class="lg-count">${files.length}</span></h3>`
+ +`<ul class="lg-files">${files.map(f=>`<li><button type="button" class="lg-link" data-file="${esc(f.id)}"><i class="ti ti-file${f.kind_code==='result'?'-check':''}"></i> ${esc(M.FILE_KINDS[f.kind_code]||'기타')} · ${esc(f.name_text)}</button> <span class="lg-muted">${esc(sizeText(f.size_bytes))}</span>${canDelFile(f)?` <button type="button" class="btn btn-sm" data-file-del="${esc(f.id)}" aria-label="${esc(f.name_text)} 지우기">지우기</button>`:''}</li>`).join('')||'<li class="lg-muted">첨부가 없어요.</li>'}</ul>`
+  +(canUpload?`<div class="lg-upload"><select id="sp-file-kind" aria-label="올릴 파일 종류">${opt(M.fileKindsFor(ctx.isHandler),ctx.isHandler&&!closed&&r.status_code!=='requested'?'result':'request')}</select><label class="btn"><input type="file" id="sp-file-input" data-act="file" class="lg-sr"><i class="ti ti-upload"></i> 파일 올리기</label><span class="lg-muted">파일당 20MB, 요청당 10개까지</span></div>`:'')+`</section>`
  +`<section class="lg-sec"><h3>댓글 <span class="lg-count">${(ctx.comments||[]).length}</span></h3>${ctx.loading?'<p class="lg-muted">불러오는 중…</p>':''}<ul class="lg-comments">${(ctx.comments||[]).map(c=>`<li><div class="lg-cmeta"><b>${esc(nameOf(c.author_email,people))}</b> <time>${esc(kstTime(c.created_at))}</time>${canDelComment(c)?` <button type="button" class="lg-link lg-del" data-comment-del="${esc(c.id)}">지우기</button>`:''}</div><p>${esc(c.body_text)}</p></li>`).join('')}</ul>`
  +`<form class="lg-comment-form" data-form="comment"><input id="sp-comment-body" name="body" maxlength="${M.LIMITS.comment}" value="${esc(ctx.commentDraft||'')}" placeholder="댓글을 남겨 주세요" aria-label="댓글"><button type="submit" class="btn">남기기</button></form></section>`
  +`<details class="lg-sec lg-history"><summary>변경 이력 ${(ctx.history||[]).length}건</summary><ol>${(ctx.history||[]).map(h=>{
@@ -233,7 +230,7 @@ function renderForm(d,ctx){
  +fg('note_text','메모',`<textarea ${id('note_text')} maxlength="${M.LIMITS.note}">${esc(d.note_text||'')}</textarea>`,true)
  +`<p class="lg-hint lg-wide">로그인 정보는 적지 말고 보관 위치만 적어 주세요. 계좌번호는 증빙 파일로 첨부해 주세요.</p>`
  +`</div>`
- +(edit?'':fg('files','첨부 <small>근거 서류 · 요청자와 담당자만 봐요 · 파일당 20MB</small>','<input type="file" id="sp-f-files" name="files" multiple>',true))
+ +(edit?'':fg('files','첨부 <small>근거 서류 · 회사 직원 누구나 볼 수 있어요 · 파일당 20MB</small>','<input type="file" id="sp-f-files" name="files" multiple>',true))
  +`<p class="lg-error" id="sp-form-error" role="alert"></p>`
  +`<footer class="lg-row-btns"><button type="button" class="btn" data-act="close-form">취소</button><button type="submit" class="btn btn-primary">${edit?'수정 저장':'요청 올리기'}</button></footer></form>`;
 }

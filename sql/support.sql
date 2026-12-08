@@ -84,7 +84,7 @@ alter table public.support_request_history drop constraint if exists support_req
 alter table public.support_request_history add constraint support_request_history_field_code_check
  check (field_code in ('created','status','due_date','result','invoice','details','flex'));
 
--- 종류별 상세(비공개: 요청자·담당자만). 키·값 검사는 화면(support-model.js FIELDS)이 한다.
+-- 종류별 상세(읽기는 회사 계정 전원, 고치기는 요청자·담당자). 키·값 검사는 화면(support-model.js FIELDS)이 한다.
 create table if not exists public.support_request_details (
  request_id uuid primary key references public.support_requests(id) on delete cascade,
  details jsonb not null default '{}'::jsonb,
@@ -119,7 +119,7 @@ language sql stable security definer set search_path='' as $$
   select 1 from public.support_handlers h where h.email=(select approval_private.current_email()) and h.is_active);
 $$;
 
--- 첨부를 볼 수 있는 사람: 담당자와 그 요청의 요청자
+-- 첨부를 올리고 상세를 고칠 수 있는 사람: 담당자와 그 요청의 요청자. 읽기는 회사 계정 전원(2026-12-08)
 create or replace function approval_private.support_can_see_files(p_request uuid) returns boolean
 language sql stable security definer set search_path='' as $$
  select (select approval_private.is_company_member()) and ((select approval_private.support_is_handler()) or exists(
@@ -392,7 +392,7 @@ drop policy if exists support_requests_update on public.support_requests;
 create policy support_requests_update on public.support_requests for update to authenticated
  using ((select approval_private.is_company_member())) with check ((select approval_private.is_company_member()));
 drop policy if exists support_files_read on public.support_request_files;
-create policy support_files_read on public.support_request_files for select to authenticated using ((select approval_private.support_can_see_files(request_id)));
+create policy support_files_read on public.support_request_files for select to authenticated using ((select approval_private.is_company_member()));
 drop policy if exists support_files_insert on public.support_request_files;
 create policy support_files_insert on public.support_request_files for insert to authenticated with check ((select approval_private.support_can_see_files(request_id)));
 drop policy if exists support_files_delete on public.support_request_files;
@@ -409,7 +409,7 @@ create policy support_comments_delete on public.support_request_comments for del
 drop policy if exists support_history_read on public.support_request_history;
 create policy support_history_read on public.support_request_history for select to authenticated using ((select approval_private.is_company_member()));
 drop policy if exists support_details_read on public.support_request_details;
-create policy support_details_read on public.support_request_details for select to authenticated using ((select approval_private.support_can_see_files(request_id)));
+create policy support_details_read on public.support_request_details for select to authenticated using ((select approval_private.is_company_member()));
 -- 넣기·고치기: 담당자는 완료·취소 전, 요청자는 "요청" 상태일 때만
 drop policy if exists support_details_insert on public.support_request_details;
 create policy support_details_insert on public.support_request_details for insert to authenticated with check (exists(

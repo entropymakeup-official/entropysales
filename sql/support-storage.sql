@@ -1,5 +1,5 @@
 -- 경영지원 요청 첨부 버킷. 기존 허용 정책(authenticated storage)과 교차하는 제한 정책으로 support-docs만 좁힌다.
--- 물류와 달리 읽기도 요청자·담당자로 좁힌다(잔액증명 등 민감 서류). 행 규칙(종류·상태)은 support_request_files 트리거가 판정한다.
+-- 읽기는 회사 계정 전원(2026-12-08, 다른 직원도 검토할 수 있게). 올리기·지우기는 요청자·담당자로 좁힌다. 행 규칙(종류·상태)은 support_request_files 트리거가 판정한다.
 begin;
 insert into storage.buckets(id,name,public,file_size_limit) values ('support-docs','support-docs',false,20971520)
  on conflict (id) do update set public=false, file_size_limit=20971520;
@@ -15,7 +15,7 @@ grant execute on function approval_private.support_can_see_path(text) to authent
 
 drop policy if exists support_docs_select on storage.objects;
 create policy support_docs_select on storage.objects as restrictive for select to authenticated
- using (bucket_id <> 'support-docs' or approval_private.support_can_see_path(name));
+ using (bucket_id <> 'support-docs' or (select approval_private.is_company_member()));
 
 drop policy if exists support_docs_insert on storage.objects;
 create policy support_docs_insert on storage.objects as restrictive for insert to authenticated

@@ -131,12 +131,12 @@ test('데이터 계층: 등록 검증, 이전 상태 조건 수정, 첨부 경�
  assert.equal(del.calls.some(c=>c.table.startsWith('storage:')),false); // 행을 못 지웠으면 파일은 그대로
 });
 
-test('상세: 첨부는 요청자·담당자만 보이고, 발급본이 없으면 완료 안내, 값은 이스케이프',()=>{
+test('상세: 첨부는 다른 직원도 보지만 지우기·올리기는 없고, 발급본이 없으면 완료 안내, 값은 이스케이프',()=>{
  const files=[{id:'f1',request_id:'r1',kind_code:'request',name_text:'발주서.pdf',size_bytes:2048,created_by:'req@entropymakeup.com'}];
  const common={nowMs:NOW,files,people:[],handlers:[{email:'h@entropymakeup.com',display_name:'가짜 경영지원'}],invoices:[]};
  const other=P.renderDetail(base,{...common,email:'other@entropymakeup.com',isHandler:false});
- assert.match(other,/요청자와 경영지원 담당자만 볼 수 있어요/);
- assert.doesNotMatch(other,/발주서\.pdf/);
+ assert.match(other,/발주서\.pdf/);
+ assert.doesNotMatch(other,/data-file-del=|sp-file-input|볼 수 있어요\./);
  assert.doesNotMatch(other,/data-to=/);
  assert.match(other,/데모 &lt;계산서&gt;/);
  const handler=P.renderDetail(base,{...common,email:'h@entropymakeup.com',isHandler:true});
@@ -187,11 +187,14 @@ test('입력 창: 종류별 칸과 조건부 칸, Flex·복사 버튼, 옛 칸�
  assert.match(esc,/&lt;b&gt;x&lt;\/b&gt;/);
 });
 
-test('상세 화면: 상세는 요청자·담당자만, 옛 요청은 상세 없음, Flex 미기록·처리 결과 안내',()=>{
+test('상세 화면: 상세는 다른 직원도 보고, 옛 요청은 상세 없음, Flex 미기록·처리 결과 안내',()=>{
  const common={nowMs:NOW,files:[],people:[],handlers:[{email:'h@entropymakeup.com',display_name:'가짜 경영지원'}],invoices:[]};
  const r={...base,type_code:'tax_invoice',flex_url:'',summary_text:'정발행 · 과세 · 작성 11/30'};
  const other=P.renderDetail(r,{...common,email:'other@entropymakeup.com',isHandler:false,details:null});
- assert.match(other,/상세는 요청자와 경영지원 담당자만/);
+ assert.doesNotMatch(other,/담당자만 볼 수 있어요/);
+ const otherSees=P.renderDetail(r,{...common,email:'other@entropymakeup.com',isHandler:false,details:{biz_no:'000-00-00000'}});
+ assert.match(otherSees,/000-00-00000/);
+ assert.doesNotMatch(otherSees,/data-act="edit-summary"/);
  assert.match(other,/정발행 · 과세/);
  assert.match(other,/Flex 미기록/);
  const owner=P.renderDetail({...r,status_code:'requested'},{...common,email:'req@entropymakeup.com',isHandler:false,details:{biz_no:'000-00-00000',tax_kind:'taxable'}});
