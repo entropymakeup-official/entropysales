@@ -137,6 +137,42 @@ test('get_kr_b2c_sales: 쿠팡 로켓그로스 = ERP 쿠팡 일별 − 이지어
  }finally{await d.close();}
 });
 
+test('네이버 정산 보완: 이지어드민에 없는 스마트스토어 주문만 EXT_NAVER_SS로 집계',async()=>{
+ const N=require('../tools/kr-b2c-naver-import.cjs');
+ const settle=N.parseCsv('﻿settleBasisDate,payDate,orderId,productOrderId,productOrderType,settleType,productId,productName,paySettleAmount\n'+
+  '2026-06-10,2026-06-01T10:00:00,2026060100000001,2026060100000011,PROD_ORDER,NORMAL_SETTLE_ORIGINAL,123,"브로우, 블리치",20000\n'+
+  '2026-06-10,2026-06-01T10:00:00,2026060100000001,2026060100000011,DELIVERY,NORMAL_SETTLE_ORIGINAL,,,3000\n'+
+  '2026-06-12,2026-06-02T10:00:00,2026060200000002,2026060200000022,PROD_ORDER,NORMAL_SETTLE_ORIGINAL,456,틴트,9000\n');
+ const status=N.parseCsv('상품주문번호,주문번호,주문일,상태,수량\n2026060100000011,2026060100000001,2026-06-01T23:30:00.000+09:00,PURCHASE_DECIDED,2\n2026060200000022,2026060200000002,2026-06-02T09:00:00.000+09:00,PURCHASE_DECIDED,1\n');
+ const {lines,errors}=N.buildLines(settle,status);
+ assert.deepEqual(errors,[]);
+ assert.deepEqual(lines.map(l=>[l.product_order_id,l.ordered_on,l.settle_amount,l.quantity,l.product_name]),[['2026060100000011','2026-06-01',20000,2,'브로우, 블리치'],['2026060200000022','2026-06-02',9000,1,'틴트']],'배송비 행은 빼고, 쉼표 든 상품명도 읽음');
+ assert.match(N.buildLines(settle,[]).errors[0],/상태 조회 결과에 없음/);
+ const d=await db();
+ try{
+  await d.query('insert into erp.b2c_sync_keys(key_hash) values($1)',[hash]);
+  await d.exec('set role anon');
+  const ing=x=>d.query('select public.kr_b2c_ingest_naver($1,$2::jsonb) r',[KEY,JSON.stringify(x)]).then(r=>r.rows[0].r);
+  await assert.rejects(()=>d.query('select public.kr_b2c_ingest_naver($1,$2::jsonb)',['x'.repeat(48),JSON.stringify({source_file_name:'s.csv',lines})]),/열쇠/);
+  assert.deepEqual(await ing({source_file_name:'s.csv',lines}),{new:2,changed:0,same:0});
+  assert.deepEqual(await ing({source_file_name:'s.csv',lines:[{...lines[0],settle_amount:19000},lines[1]]}),{new:0,changed:1,same:1});
+  await assert.rejects(()=>ing({source_file_name:'s.csv',lines:[{...lines[0],quantity:'1e3'}]}),/네이버 행/);
+  // 두 번째 주문은 이지어드민에도 있음(상품주문번호 = 주문상세번호) → 네이버 행은 안 씀
+  await d.query('select public.kr_b2c_ingest($1,$2::jsonb)',[KEY,JSON.stringify(input([
+   line({manage_no:'9',product_manage_no:'91',seller_code:'10051',seller_name:'스마트스토어',order_number:'2026060200000002',order_detail_number:'2026060200000022',ordered_on:'2026-06-02',collected_on:'2026-06-02',sale_amount:9500}),
+  ],'9',{coverage_start_on:'2026-06-01',coverage_end_on:'2026-06-30'}))]);
+  await d.exec('reset role');
+  await d.query("select set_config('request.jwt.claim.sub',$1,false),set_config('request.jwt.claims',$2,false)",['00000000-0000-0000-0000-000000000001',JSON.stringify({email:'member@entropymakeup.com'})]);
+  await d.exec('set role authenticated');
+  const r=(await d.query("select public.get_kr_b2c_sales('2026-06-01','2026-06-30') r")).rows[0].r;
+  const ext=r.daily.filter(x=>x.s==='EXT_NAVER_SS').map(x=>[x.d,Number(x.rev),x.orders,Number(x.units)]);
+  assert.deepEqual(ext,[['2026-06-01',19000,1,2]]);
+  assert.equal(Number(r.daily.find(x=>x.s==='10051').rev),9500,'이지어드민 행은 그대로');
+  assert.deepEqual(r.products.filter(p=>p.s==='EXT_NAVER_SS').map(p=>[p.code,p.name]),[['N:123','브로우, 블리치']]);
+  const sm=M.summarize(r,'ALL','month');assert.equal(sm.total.rev,28500);
+ }finally{await d.close();}
+});
+
 test('model: default range, coverage warning, escaping',()=>{
  assert.deepEqual(M.defaultRange([{start:'2026-11-01',end:'2026-11-30'}]),{start:'2026-11-01',end:'2026-11-30'},'적재 시작일보다 앞으로 가지 않음');
  assert.deepEqual(M.defaultRange([{start:'2025-01-01',end:'2025-06-30'},{start:'2025-07-01',end:'2026-11-30'}]),{start:'2025-12-01',end:'2026-11-30'});
