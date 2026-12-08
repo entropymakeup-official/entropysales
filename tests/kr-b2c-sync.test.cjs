@@ -30,6 +30,12 @@ test('naverOrderRow: 허용 칸만, 개인정보 없음, 반품 완료는 수거
  assert.equal(r.data.product_id,'9');assert.equal(r.data.option_code,null,'빈 글자는 null');assert.equal(r.data.delivery_fee_amount,3000);
  assert.doesNotMatch(JSON.stringify(r),/가짜|010|서울/);
  assert.throws(()=>C.naverOrderRow({productOrder:{}}),/상품주문번호/);
+ const rej=C.naverOrderRow({...naverDetail,productOrder:{...naverDetail.productOrder,claimType:'CANCEL',claimStatus:'CANCEL_REJECT'},cancel:{cancelCompletedDate:'2026-11-09T15:00:00.0+09:00'}});
+ assert.equal(rej.data.cancel_completed_at,null,'거절된 취소는 완료일 없음');
+ const done=C.naverOrderRow({...naverDetail,productOrder:{...naverDetail.productOrder,claimType:'CANCEL',claimStatus:'CANCEL_DONE'},cancel:{cancelCompletedDate:'2026-11-09T15:00:00.0+09:00'}});
+ assert.equal(done.data.cancel_completed_at,'2026-11-09T15:00:00+09:00');
+ const rrej=C.naverOrderRow({...naverDetail,return:{claimStatus:'RETURN_REJECT',collectCompletedDate:'2026-11-09T10:00:00.0+09:00'}});
+ assert.equal(rrej.data.return_completed_at,null,'거절된 반품은 완료일 없음');
 });
 
 test('naverSettleRows: 키 = 상품주문번호|상품주문구분|정산구분|정산기준일, 같은 키는 합산',()=>{
@@ -55,10 +61,10 @@ test('cafe24Rows: 품목마다 한 행, 결제수단 배열은 쉼표로',()=>{
 });
 
 test('fasstoOutRow·fasstoItemRows: 출고완료만 done_at, 같은 상품코드 합산',()=>{
- const x={slipNo:'S1',ordNo:'O1',shopNm:'스마트스토어',salChanel:'NAVER',outDiv:'1',wrkStat:'3',parcelNm:'CJ',ordDt:'20261102',updTime:'2026-11-03 17:00:00',invoiceNo:'123',remark:'가짜 주소'};
+ const x={slipNo:'S1',ordNo:'O1',shopNm:'스마트스토어',salChanel:'NAVER',outDiv:'1',wrkStat:'3',parcelNm:'CJ',ordDt:'20261102',outDt:'20261104',updTime:'2026-11-03 17:00:00',invoiceNo:'123',remark:'가짜 주소'};
  const r=C.fasstoOutRow(x);
- assert.deepEqual(r.data,{slip_no:'S1',ord_no:'O1',shop_name:'스마트스토어',sales_channel:'NAVER',out_div:'parcel',work_status:'DONE',parcel_name:'CJ',ord_date:'2026-11-02',done_at:'2026-11-03T17:00:00+09:00',has_invoice:true});
- assert.equal(C.fasstoOutRow({...x,wrkStat:'2'}).data.done_at,null);
+ assert.deepEqual(r.data,{slip_no:'S1',ord_no:'O1',shop_name:'스마트스토어',sales_channel:'NAVER',out_div:'parcel',work_status:'DONE',parcel_name:'CJ',ord_date:'2026-11-02',out_date:'2026-11-04',done_at:'2026-11-03T17:00:00+09:00',has_invoice:true});
+ assert.equal(C.fasstoOutRow({...x,wrkStat:'2'}).data.done_at,null);assert.equal(C.fasstoOutRow({...x,wrkStat:'2'}).data.out_date,null);
  const items=C.fasstoItemRows('S1',[{goods:[{cstGodCd:'P0',godNm:'a',distTermDt:'20271201',ordQty:2},{cstGodCd:'P0',godNm:'a',distTermDt:'20280101',ordQty:1},{cstGodCd:'P9',godNm:'b',ordQty:1}]}]);
  assert.deepEqual(items.map(i=>[i.row_key,i.data.quantity]),[['S1|P0',3],['S1|P9',1]]);
 });

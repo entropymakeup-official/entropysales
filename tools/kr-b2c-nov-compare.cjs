@@ -48,9 +48,9 @@ diffKeys(autoK.map(r=>r.row_key),manK.map(m=>m.i_order_item_code),'품목코드'
 console.log(`  결제금액 합: 자동 ${sum(autoK,r=>r.data.payment_amount)} · 수작업 ${sum(manK,m=>m.i_payment_amount)}`);
 
 console.log('[파스토 출고] 2026-11 출고완료');
-const autoF=dry(dryDir,'FASSTO').filter(r=>r.source==='FASSTO_OUT'&&kday(r.data.done_at).startsWith('2026-11'));
+const autoF=dry(dryDir,'FASSTO').filter(r=>r.source==='FASSTO_OUT'&&String(r.data.out_date||'').startsWith('2026-11'));
 const manF=pick(/^202611_파스토출고_정규화\.csv$/).flatMap(csv);
 const manSlip=new Map();for(const m of manF)manSlip.set(m['출고요청번호'],kday(m['출고일자']));
 diffKeys(autoF.map(r=>r.row_key),[...manSlip.keys()],'출고요청번호');
-let fs1=0,fd=0;const fex=[];for(const r of autoF){const d=manSlip.get(r.row_key);if(d==null)continue;if(d===kday(r.data.done_at))fs1++;else{fd++;if(fex.length<3)fex.push(`${r.row_key}:${kday(r.data.done_at)}/${d}`);}}
-console.log(`  출고일(done_at vs 출고일자) 같음 ${fs1} · 다름 ${fd}${fex.length?' 예 '+fex.join(','):''}`);
+let fs1=0,fd=0;const fex=[];for(const r of autoF){const d=manSlip.get(r.row_key);if(d==null)continue;if(d===r.data.out_date)fs1++;else{fd++;if(fex.length<3)fex.push(`${r.row_key}:${r.data.out_date}/${d}`);}}
+console.log(`  출고일(out_date vs 출고일자) 같음 ${fs1} · 다름 ${fd}${fex.length?' 예 '+fex.join(','):''}`);

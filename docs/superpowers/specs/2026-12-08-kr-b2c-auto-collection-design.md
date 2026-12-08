@@ -101,13 +101,13 @@
 | `NAVER_ORDER` | `erp.kr_b2c_naver_product_orders` | 상품주문번호 | `product_order_id`, `order_id`, `product_order_status`, `claim_type`, `claim_status`, `product_id`, `seller_product_code`, `option_code`(text) · `ordered_at`, `paid_at`, `dispatched_at`(발송일), `delivered_at`, `decided_at`(구매확정), `cancel_completed_at`, `return_completed_at`(ts) · `quantity`, `unit_price`, `product_discount_amount`, `total_payment_amount`, `expected_settlement_amount`, `delivery_fee_amount`(int) |
 | `NAVER_SETTLE` | `erp.kr_b2c_naver_settlements` | 상품주문번호·정산 구분·상품주문 구분·정산기준일 | `product_order_id`, `order_id`, `product_order_type`(상품·배송비), `settle_type`(text) · `settle_basis_date`, `settle_expect_date`, `settle_complete_date`(date) · `pay_settle_amount`(정산대상금액), `commission_amount`(수수료 합), `benefit_settle_amount`, `settle_amount`(정산 예정·완료 금액)(int) |
 | `CAFE24_ITEM` | `erp.kr_b2c_cafe24_order_items` | 품목코드 | `order_item_code`, `order_id`, `order_status`, `claim_code`, `product_no`, `product_code`, `variant_code`, `payment_method`, `market_id`, `order_place_name`(text) · `order_date`, `payment_date`, `shipped_date`, `delivered_date`, `purchase_confirmation_date`, `cancel_date`, `refund_date`, `return_confirmed_date`(ts) · `paid`, `canceled`(bool) · `quantity`, `product_price`, `option_price`, `additional_discount_price`, `coupon_discount_price`, `app_item_discount_amount`, `payment_amount`(int) |
-| `FASSTO_OUT` | `erp.kr_b2c_fassto_outbounds` | 출고요청번호 | `slip_no`, `ord_no`(주문번호), `shop_name`, `sales_channel`, `out_div`(parcel·car), `work_status`(ORDER·WORKING·DONE·CANCEL·SHORTAGE), `parcel_name`(text) · `ord_date`(date) · `done_at`(ts, 출고완료 상태일 때 `updTime`) · `has_invoice`(bool) |
+| `FASSTO_OUT` | `erp.kr_b2c_fassto_outbounds` | 출고요청번호 | `slip_no`, `ord_no`(주문번호), `shop_name`, `sales_channel`, `out_div`(parcel·car), `work_status`(ORDER·WORKING·DONE·CANCEL·SHORTAGE), `parcel_name`(text) · `ord_date`, `out_date`(date, 출고완료 상태일 때 `outDt` = FMS 출고일자) · `done_at`(ts, 출고완료 상태일 때 `updTime`, 참고용) · `has_invoice`(bool) |
 | `FASSTO_ITEM` | `erp.kr_b2c_fassto_outbound_items` | 출고요청번호·상품코드 | `slip_no`, `product_code`(text) · `quantity`(int, 같은 상품코드는 합산) |
 
 - 금액은 원 단위 정수, 시각은 KST를 붙인 ISO 문자열(`2026-11-03T10:00:00+09:00`)로 넣고 보기에서 `timestamptz`로 바꾼다.
 - 같은 키가 한 응답에 두 번 나오면 수집기가 금액을 합쳐 한 행으로 보낸다(네이버 정산 조정 행, 파스토 같은 상품 다른 유통기한).
 - 이지어드민 행과의 연결: 네이버 `product_order_id` = 이지어드민 주문상세번호, 카페24 `order_id`·파스토 `ord_no` = 이지어드민 주문번호. 이 문서 범위에서는 저장만 하고, 연결은 2번 덩어리 결산 계산에서 한다.
-- 파스토 API에는 출고일 칸이 없다. 출고완료 상태 행의 `updTime`을 `done_at`으로 쓴다. 첫 대조(5.3)에서 11월 FMS 엑셀 출고일자와 같은지 확인하고, 다르면 대체 칸을 정한 뒤 진행한다.
+- 파스토 출고일은 목록·상세 응답의 `outDt`를 `out_date`로 쓴다. 2026-12-08 11월 대조에서 FMS 엑셀 출고일자와 2,290건 모두 같았다. `updTime`(`done_at`)은 마지막 변경 시각이라 285건이 하루 달라 출고일로 쓰지 않는다.
 
 ### 3.2 운영 표
 

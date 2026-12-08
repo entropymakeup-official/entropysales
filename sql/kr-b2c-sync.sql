@@ -70,7 +70,7 @@ insert into erp.kr_b2c_source_fields(source_code, field_name, field_type) values
  ('CAFE24_ITEM','coupon_discount_price','int'),('CAFE24_ITEM','app_item_discount_amount','int'),('CAFE24_ITEM','payment_amount','int'),
  ('FASSTO_OUT','slip_no','text'),('FASSTO_OUT','ord_no','text'),('FASSTO_OUT','shop_name','text'),('FASSTO_OUT','sales_channel','text'),
  ('FASSTO_OUT','out_div','text'),('FASSTO_OUT','work_status','text'),('FASSTO_OUT','parcel_name','text'),
- ('FASSTO_OUT','ord_date','date'),('FASSTO_OUT','done_at','ts'),('FASSTO_OUT','has_invoice','bool'),
+ ('FASSTO_OUT','ord_date','date'),('FASSTO_OUT','out_date','date'),('FASSTO_OUT','done_at','ts'),('FASSTO_OUT','has_invoice','bool'),
  ('FASSTO_ITEM','slip_no','text'),('FASSTO_ITEM','product_code','text'),('FASSTO_ITEM','quantity','int')
 on conflict (source_code, field_name) do update set field_type = excluded.field_type;
 
@@ -221,7 +221,7 @@ create or replace view erp.kr_b2c_cafe24_order_items as
 create or replace view erp.kr_b2c_fassto_outbounds as
  select account_code, row_key as slip_no, data->>'ord_no' as ord_no, data->>'shop_name' as shop_name, data->>'sales_channel' as sales_channel,
   data->>'out_div' as out_div, data->>'work_status' as work_status, data->>'parcel_name' as parcel_name,
-  (data->>'ord_date')::date as ord_date, (data->>'done_at')::timestamptz as done_at, (data->>'has_invoice')::boolean as has_invoice,
+  (data->>'ord_date')::date as ord_date, (data->>'out_date')::date as out_date, (data->>'done_at')::timestamptz as done_at, (data->>'has_invoice')::boolean as has_invoice,
   revision, first_seen_at, updated_at
  from erp.kr_b2c_source_rows where source_code = 'FASSTO_OUT';
 

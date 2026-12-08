@@ -14,7 +14,7 @@ const FIELDS={
  CAFE24_ITEM:['order_item_code','order_id','order_status','claim_code','product_no','product_code','variant_code','payment_method','market_id','order_place_name',
   'order_date','payment_date','shipped_date','delivered_date','purchase_confirmation_date','cancel_date','refund_date','return_confirmed_date',
   'paid','canceled','quantity','product_price','option_price','additional_discount_price','coupon_discount_price','app_item_discount_amount','payment_amount'],
- FASSTO_OUT:['slip_no','ord_no','shop_name','sales_channel','out_div','work_status','parcel_name','ord_date','done_at','has_invoice'],
+ FASSTO_OUT:['slip_no','ord_no','shop_name','sales_channel','out_div','work_status','parcel_name','ord_date','out_date','done_at','has_invoice'],
  FASSTO_ITEM:['slip_no','product_code','quantity'],
 };
 
@@ -48,10 +48,13 @@ function day(v){
 function naverOrderRow(d){
  const po=d.productOrder||{},o=d.order||{},dl=d.delivery||{},rt=d.return||{},cc=d.cancel||{};
  const id=s(po.productOrderId);if(!id)throw new Error('상품주문번호가 없는 응답');
+ // 취소·반품 완료일은 그 클레임이 완료(_DONE)일 때만 둔다. 거절(예: CANCEL_REJECT)된 클레임에도 날짜가 오는 경우가 있다(11월 대조).
+ const claimOk=(obj,type,done)=>{const st=s(obj.claimStatus)||(po.claimType===type?s(po.claimStatus):null);return st==null||st===done;};
  return {row_key:id,data:{product_order_id:id,order_id:s(o.orderId),product_order_status:s(po.productOrderStatus),claim_type:s(po.claimType),claim_status:s(po.claimStatus),
   product_id:s(po.productId),seller_product_code:s(po.sellerProductCode),option_code:s(po.optionCode),
   ordered_at:kstTs(o.orderDate),paid_at:kstTs(o.paymentDate),dispatched_at:kstTs(dl.sendDate),delivered_at:kstTs(dl.deliveredDate),decided_at:kstTs(po.decisionDate),
-  cancel_completed_at:kstTs(cc.cancelCompletedDate),return_completed_at:kstTs(rt.returnCompletedDate||rt.collectCompletedDate),
+  cancel_completed_at:claimOk(cc,'CANCEL','CANCEL_DONE')?kstTs(cc.cancelCompletedDate):null,
+  return_completed_at:claimOk(rt,'RETURN','RETURN_DONE')?kstTs(rt.returnCompletedDate||rt.collectCompletedDate):null,
   quantity:int(po.quantity),unit_price:int(po.unitPrice),product_discount_amount:int(po.productDiscountAmount),total_payment_amount:int(po.totalPaymentAmount),
   expected_settlement_amount:int(po.expectedSettlementAmount),delivery_fee_amount:int(po.deliveryFeeAmount)}};
 }
@@ -93,7 +96,7 @@ function fasstoOutRow(x){
  const slip=s(x.slipNo);if(!slip)throw new Error('파스토 출고요청번호가 없는 응답');
  const st=F.statusOf(x);
  return {row_key:slip,data:{slip_no:slip,ord_no:s(x.ordNo),shop_name:s(x.shopNm),sales_channel:s(x.salChanel),out_div:s(x.outDiv)==='2'?'car':'parcel',
-  work_status:st,parcel_name:s(x.parcelNm),ord_date:day(x.ordDt),done_at:st==='DONE'?kstTs(x.updTime):null,has_invoice:!!s(x.invoiceNo)}};
+  work_status:st,parcel_name:s(x.parcelNm),ord_date:day(x.ordDt),out_date:st==='DONE'?day(x.outDt):null,done_at:st==='DONE'?kstTs(x.updTime):null,has_invoice:!!s(x.invoiceNo)}};
 }
 function fasstoItemRows(slipNo,detail){
  const sum=new Map();for(const g of F.toItems(detail))sum.set(g.product_code,(sum.get(g.product_code)||0)+g.qty);
