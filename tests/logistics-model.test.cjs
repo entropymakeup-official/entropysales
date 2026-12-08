@@ -40,7 +40,7 @@ test('담당자 명단은 활성 상태이고 메일이 대소문자 무관하�
 });
 
 test('등록 검증: 필수 칸, 코드, 길이, 날짜 형식',()=>{
- const ok={type_code:'b2b',title_text:'데모거래처 Air',team_code:'global',counterparty_text:'데모거래처',want_date:'2026-11-24',ship_mode_code:'air',qty_summary_text:'',note_text:''};
+ const ok={type_code:'b2b',title_text:'데모거래처 Air',team_code:'global',sales_channel_code:'global_b2b',counterparty_text:'데모거래처',want_date:'2026-11-24',ship_mode_code:'air',qty_summary_text:'',note_text:''};
  assert.deepEqual(M.validateDraft(ok),[]);
  assert.deepEqual(M.validateDraft({...ok,want_date:null}),[]);
  assert.deepEqual(M.validateDraft({...ok,title_text:'  '}),['제목을 1~80자로 적어 주세요.']);
@@ -48,11 +48,14 @@ test('등록 검증: 필수 칸, 코드, 길이, 날짜 형식',()=>{
  assert.deepEqual(M.validateDraft({...ok,want_date:'2026-02-30'}),['희망 출고일이 올바른 날짜가 아니에요.']);
  assert.deepEqual(M.validateDraft({...ok,counterparty_text:'가'.repeat(121)}),['거래처·수신처를 1~120자로 적어 주세요.']);
  assert.deepEqual(M.validateDraft({...ok,note_text:'가'.repeat(1001)}),['특이사항은 1000자 이하로 적어 주세요.']);
+ assert.deepEqual(M.validateDraft({...ok,sales_channel_code:''}),['매출 구분을 골라 주세요.']);
+ assert.deepEqual(M.validateDraft({...ok,sales_channel_code:'b2b'}),['매출 구분을 골라 주세요.']);
+ assert.deepEqual(Object.keys(M.CHANNELS),['global_b2b','domestic_b2b','global_b2c','domestic_b2c','none']);
 });
 
 test('저장용 행은 앞뒤 공백을 지우고 해외 칸은 해외 건에만 남긴다',()=>{
- const row=M.toInsertRow({type_code:'sample',title_text:' 샘플 ',team_code:'global',counterparty_text:' NOVI ',want_date:'',ship_mode_code:'express',qty_summary_text:' 5 SKU ',note_text:'',invoice_id:'',packing_code:'waiting',etd_on:'2026-11-25',forwarder_text:'X'});
- assert.deepEqual(row,{type_code:'sample',title_text:'샘플',team_code:'global',counterparty_text:'NOVI',want_date:null,ship_mode_code:'express',qty_summary_text:'5 SKU',note_text:'',invoice_id:null,packing_code:null,etd_on:null,forwarder_text:''});
+ const row=M.toInsertRow({type_code:'sample',title_text:' 샘플 ',team_code:'global',sales_channel_code:'none',counterparty_text:' NOVI ',want_date:'',ship_mode_code:'express',qty_summary_text:' 5 SKU ',note_text:'',invoice_id:'',packing_code:'waiting',etd_on:'2026-11-25',forwarder_text:'X'});
+ assert.deepEqual(row,{type_code:'sample',title_text:'샘플',team_code:'global',sales_channel_code:'none',counterparty_text:'NOVI',want_date:null,ship_mode_code:'express',qty_summary_text:'5 SKU',note_text:'',invoice_id:null,packing_code:null,etd_on:null,forwarder_text:''});
  assert.equal(M.needsOverseas({type_code:'sample',ship_mode_code:'ocean'}),true);
  assert.equal(M.needsOverseas({type_code:'b2b',ship_mode_code:'parcel'}),true);
  assert.equal(M.needsOverseas({type_code:'quick',ship_mode_code:'quick'}),false);

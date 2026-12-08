@@ -124,14 +124,16 @@ test('이력과 슬랙 대기열은 트리거가 남긴다',async()=>{
  }finally{await db.close();}
 });
 
-test('첨부 행: 요청자·담당자만 보고, 발급본은 담당자만 올리며, 마지막 발급본은 완료 중에 못 지운다',async()=>{
+test('첨부 행: 회사 계정 전원이 보고, 회사 밖은 못 보며, 발급본은 담당자만 올리며, 마지막 발급본은 완료 중에 못 지운다',async()=>{
  const {db,login,create,file,setStatus}=await setup();
  try{
   await login(1);const r=await create();
   await file(r.id,1,'request');
   await assert.rejects(()=>file(r.id,2,'result'),/SUPPORT_HANDLER_ONLY/);
-  await login(4);
+  await login(2);
   assert.equal((await db.query('select * from support_request_files')).rows.length,0);
+  await login(4);
+  assert.equal((await db.query('select * from support_request_files')).rows.length,1);
   await assert.rejects(()=>file(r.id,3,'request'),/SUPPORT_FORBIDDEN|row-level security/);
   await login(3);
   assert.equal((await db.query('select * from support_request_files')).rows.length,1);
@@ -147,7 +149,7 @@ test('첨부 행: 요청자·담당자만 보고, 발급본은 담당자만 올�
  }finally{await db.close();}
 });
 
-test('첨부 버킷: 요청자·담당자만 읽고, 열린 요청 경로에만 올리고, 수정은 막는다',async()=>{
+test('첨부 버킷: 회사 계정 전원이 읽고, 열린 요청 경로에만 올리고, 수정은 막는다',async()=>{
  const {db,login,create,file}=await setup({storage:true});
  try{
   await login(1);const r=await create();
@@ -155,8 +157,11 @@ test('첨부 버킷: 요청자·담당자만 읽고, 열린 요청 경로에만 
   await db.query(`insert into storage.objects(bucket_id,name,owner_id) values ('support-docs',$1,$2)`,[name,id(1)]);
   await file(r.id,1,'request');
   await assert.rejects(()=>db.query(`insert into storage.objects(bucket_id,name,owner_id) values ('support-docs','bad-path',$1)`,[id(1)]),/row-level security/);
-  await login(4);
+  await login(2);
   assert.equal((await db.query(`select * from storage.objects where bucket_id='support-docs'`)).rows.length,0);
+  await login(4);
+  assert.equal((await db.query(`select * from storage.objects where bucket_id='support-docs'`)).rows.length,1);
+  assert.equal((await db.query(`delete from storage.objects where bucket_id='support-docs' returning id`)).rows.length,0);
   await assert.rejects(()=>db.query(`insert into storage.objects(bucket_id,name,owner_id) values ('support-docs',$1,$2)`,[`${r.id}/${fid(2)}-b.pdf`,id(4)]),/row-level security/);
   await login(3);
   assert.equal((await db.query(`select * from storage.objects where bucket_id='support-docs'`)).rows.length,1);
@@ -196,23 +201,40 @@ test('슬랙: 새 요청은 담당자 멘션 새 글, 완료는 스레드 답글
  }finally{await db.close();}
 });
 
-test('Flex 필수 종류는 링크 없이 못 만들고, 형식이 틀리면 막히며, 종류를 바꿀 때도 검사한다',async()=>{
- const {db,login,create}=await setup();
+test('Flex는 등록 때가 아니라 처리중·완료로 바꿀 때 확인하고, 규칙 전 요청은 빼며, 형식이 틀리면 막는다',async()=>{
+ const {db,login,create,file,setStatus}=await setup();
  try{
   await login(1);
-  await assert.rejects(()=>create({flex:''}),/SUPPORT_FLEX_REQUIRED/);
-  await assert.rejects(()=>create({flex:'https://example.com/x'}),/violates check constraint|SUPPORT_FLEX_REQUIRED/);
+  // 링크 없이 등록할 수 있다(요청과 Flex 상신을 동시에)
+  const t=await create({flex:''});
+  assert.equal(t.flex_url,'');
+  await assert.rejects(()=>create({flex:'https://example.com/x'}),/violates check constraint/);
+  // 종류를 Flex 필요 종류로 바꿔도 등록 단계에선 막지 않는다
   const c=await create({type:'certificate',flex:''});
-  assert.equal(c.flex_url,'');
-  await assert.rejects(()=>db.query(`update support_requests set type_code='seal' where id=$1`,[c.id]),/SUPPORT_FLEX_REQUIRED/);
-  await db.query(`update support_requests set type_code='seal',flex_url='https://flex.team/w/1' where id=$1`,[c.id]);
-  // 이 변경 전에 만든 요청(링크 없음)은 종류를 안 바꾸면 고칠 수 있다
+  await db.query(`update support_requests set type_code='seal' where id=$1`,[c.id]);
+  // 담당자가 처리중·완료로 바꾸려면 링크가 필요하다
+  await login(3);
+  await assert.rejects(()=>setStatus(t.id,'in_progress'),/SUPPORT_FLEX_REQUIRED/);
+  await file(t.id,1,'result');
+  await assert.rejects(()=>setStatus(t.id,'done'),/SUPPORT_FLEX_REQUIRED/);
+  await assert.rejects(()=>setStatus(c.id,'in_progress'),/SUPPORT_FLEX_REQUIRED/);
+  // 보류는 링크 없이 된다
+  assert.equal((await setStatus(c.id,'on_hold',`,status_note_text='Flex 대기'`)).rows[0].status_code,'on_hold');
+  // 요청자가 링크를 붙이면 처리할 수 있다
+  await login(1);
+  await db.query(`update support_requests set flex_url='https://flex.team/w/1' where id=$1`,[t.id]);
+  await login(3);
+  assert.equal((await setStatus(t.id,'in_progress')).rows[0].status_code,'in_progress');
+  assert.equal((await setStatus(t.id,'done')).rows[0].status_code,'done');
+  // 규칙을 옮기기 전(2026-12-07 이전)에 올라온 요청은 링크 없이 처리할 수 있다
   await db.exec('reset role');
   await db.exec(`alter table support_requests disable trigger support_requests_stamp`);
-  const old=(await db.query(`insert into support_requests(type_code,title_text,counterparty_text,requester_email) values ('tax_invoice','옛 요청','데모','req@entropymakeup.com') returning id`)).rows[0];
+  const old=(await db.query(`insert into support_requests(type_code,title_text,counterparty_text,requester_email,created_at) values ('tax_invoice','옛 요청','데모','req@entropymakeup.com','2026-12-01T08:00:00Z') returning id`)).rows[0];
   await db.exec(`alter table support_requests enable trigger support_requests_stamp`);
   await login(1);
   await db.query(`update support_requests set title_text='옛 요청 수정' where id=$1`,[old.id]);
+  await login(3);
+  assert.equal((await setStatus(old.id,'in_progress')).rows[0].status_code,'in_progress');
   await assert.rejects(()=>create({type:'business_doc_x',flex:''}),/violates check constraint/);
  }finally{await db.close();}
 });
@@ -251,16 +273,18 @@ test('만들기 함수: 요청과 상세를 한 번에, 상세가 틀리면 둘 
  }finally{await db.close();}
 });
 
-test('상세: 요청자·담당자만 읽고, 요청자는 요청 상태에서만 고치며, 이력엔 값이 없다',async()=>{
+test('상세: 회사 계정 전원이 읽고 다른 직원은 못 고치며, 요청자는 요청 상태에서만 고치며, 이력엔 값이 없다',async()=>{
  const {db,login,setStatus}=await setup();
  try{
   await login(1);
   const req={type_code:'payment',title_text:'용역비 지급',counterparty_text:'데모업체',flex_url:'https://flex.team/w/2',summary_text:''};
   const r=(await db.query(`select * from support_create_request($1::jsonb,$2::jsonb)`,[JSON.stringify(req),JSON.stringify({total_amount:1100000})])).rows[0];
   await db.query(`update support_request_details set details='{"total_amount":2200000}' where request_id=$1`,[r.id]);
-  await login(4);
+  await login(2);
   assert.equal((await db.query(`select * from support_request_details`)).rows.length,0);
-  await db.query(`update support_request_details set details='{}' where request_id=$1`,[r.id]); // RLS로 0행
+  await login(4);
+  assert.equal((await db.query(`select details from support_request_details where request_id=$1`,[r.id])).rows[0].details.total_amount,2200000);
+  assert.equal((await db.query(`update support_request_details set details='{}' where request_id=$1 returning *`,[r.id])).rows.length,0); // 읽기만
   await login(3);
   assert.equal((await db.query(`select details from support_request_details where request_id=$1`,[r.id])).rows[0].details.total_amount,2200000);
   await setStatus(r.id,'in_progress');

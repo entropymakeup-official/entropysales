@@ -186,4 +186,4 @@ if(require.main===module){
  if(args.includes('--new-key'))newKey();
  else run({dryRun:args.includes('--dry-run')}).catch(e=>{console.error('실패: '+e.message);process.exitCode=1;});
 }
-module.exports={run,newKey,loadConfig,defaultDir,TEMPLATE};
+module.exports={run,newKey,loadConfig,defaultDir,fasstoClient,TEMPLATE};

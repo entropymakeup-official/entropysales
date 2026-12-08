@@ -100,6 +100,18 @@ DB 소유자·서비스 관리자의 SQL 권한 자체를 제한하는 기능은
 
 설치 순서: `sql/ship-no-evidence.sql`을 먼저 실행한 뒤 `app.js`, `index.html`, `request-editor.js`, `style.css`를 배포합니다.
 
+## 가발주 Provisional (2026-12-07)
+
+확정 발주 전에 들어온 가발주를 대시보드에 등록하되, 매출·미수로 보지 않는 주문 상태입니다.
+
+- **등록**: RAW 데이터 `발주 입력`에서 `가발주로 등록`을 체크하거나, 주문 등록 창 Status에서 `Provisional (가발주)`를 고릅니다. 기존 주문은 변경 요청 화면에서 상태를 바꿉니다. 엑셀 업로드는 그대로 미입금(Ordered)으로 등록됩니다.
+- **조건 (서버가 확인, `sql/provisional-order-status.sql`)**: 가발주 주문에는 입금일·출고일을 넣을 수 없고 출고 상태는 `준비중`만 됩니다(`invoices_provisional_unsettled`). 발주가 확정되면 미입금(Ordered)으로 바꾼 뒤 기존 증빙 규칙대로 입금·출고를 처리합니다. 가발주에서 바로 입금완료로 바꿔도 입금증빙은 그대로 필요합니다.
+- **집계**: 대시보드 총매출·공급가액·무료 제공, 월별현황, 세금계산서, 위탁 정산 주문 합계, 기간별 보고서, 거래처 매출, 업체별·제품별 분석, 달력 매출에서 뺍니다. 대시보드 기준 문구에 가발주 건수와 Paid 품목 금액을 따로 적습니다.
+- **목록**: 입금 칸 `가발주`, 출고 칸 `출고 전(가발주)` 표시. 입금 필터 `미입금`에서 빠지고 `가발주` 필터가 생깁니다. 달력에는 회색 `(가발주)`로 표시합니다.
+- **되돌리기**: `sql/provisional-order-status-rollback.sql`. 가발주 주문이 남아 있으면 중단합니다.
+
+설치 순서: `sql/provisional-order-status.sql`을 먼저 실행한 뒤 `app.js`, `index.html`, `admin.html`, `request-editor.js`, `dashboard-model.js`, `dashboard-ui.js`, `consignment-settlement.js`를 배포합니다. 반대 순서로 배포하면 가발주 등록 요청이 승인 단계에서 `INVALID_STATUS`로 거절됩니다.
+
 ## 홈택스 계산서 금액 거래처 연결 (2026-11-13)
 
 `tax_invoice_amounts`(홈택스 계산서 금액 표)는 직접 쓰기가 막혀 있고 변경 요청 대상도 아니어서, 계산서가 다른 거래처에 잘못 연결돼도 고칠 길이 없었습니다.

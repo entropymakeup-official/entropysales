@@ -17,7 +17,11 @@ test('ezadmin file: HTML format read, columns mapped, bad rows reported',()=>{
   mk({'관리번호':'3','상품관리번호':'31','주문번호':'A-3','상품별판매금액':'2147483647'}),mk({'관리번호':'1','상품관리번호':'11','주문번호':'A-1'})]);
  const n=C.normalize(C.readSheet(buf));
  assert.equal(n.lines.length,2);
- assert.deepEqual(n.errors.map(e=>[e.row,e.message]),[[4,'금액 이상값(1억 원 초과)'],[5,'같은 관리번호·상품관리번호 중복']]);
+ assert.deepEqual(n.errors.map(e=>[e.row,e.message]),[[4,'금액 이상값(1억 원·개당 10만 원 초과)'],[5,'같은 관리번호·상품관리번호 중복']]);
+ const bulk=C.normalize(C.readSheet(html([mk({'관리번호':'7','상품관리번호':'71','주문번호':'B-1','상품수량':'10000','상품별판매금액':'120,000,000'}),
+  mk({'관리번호':'8','상품관리번호':'81','주문번호':'B-2','상품수량':'240','상품별판매금액':'362,880,000'})])));
+ assert.deepEqual(bulk.lines.map(l=>[l.manage_no,l.sale_amount]),[['7',120000000]],'개당 금액이 평범한 대량 주문(1억 초과)은 그대로 넣는다');
+ assert.deepEqual(bulk.errors.map(e=>[e.manage_no,e.message]),[['8','금액 이상값(1억 원·개당 10만 원 초과)']],'개당 151만 원짜리 1억 초과 행은 이상값');
  const [a,b]=n.lines;
  assert.equal(a.sale_amount,21000,'쉼표 제거');assert.equal(a.barcode,'8809908690571','공백 제거');assert.equal(a.product_code,'00076','앞자리 0 유지');
  assert.equal(a.shipped_at,'2026-11-27 16:43:06');assert.equal(b.shipped_at,null,'배송 전 글자는 비움');
@@ -25,6 +29,15 @@ test('ezadmin file: HTML format read, columns mapped, bad rows reported',()=>{
  assert.deepEqual(C.checkCoverage(n.lines,{basis:'collected',start:'2026-11-27',end:'2026-11-30'}),[]);
  assert.deepEqual(C.checkCoverage(n.lines,{basis:'shipped',start:'2026-11-27',end:'2026-11-30'}),['2/21'],'배송일 기준이면 미배송 행은 기간 밖');
  assert.throws(()=>C.normalize([HEAD.filter(h=>h!=='환불액')]),/MISSING_COLUMN:환불액/);
+ const s=C.normalize(C.readSheet(buf),{skipAbnormal:true});
+ assert.equal(s.lines.length,2);assert.deepEqual(s.skipped.map(k=>[k.row,k.manage_no,k.sale_amount]),[[4,'3',2147483647]],'이상 금액 행만 빼고 나머지는 그대로');
+ assert.deepEqual(s.errors.map(e=>e.message),['같은 관리번호·상품관리번호 중복'],'중복은 여전히 오류');
+ const shell=html([mk({'관리번호':'5','상품관리번호':'51','주문번호':'O-1'}),mk({'관리번호':'6','상품관리번호':'','상품명':'','상품수량':'','상품별판매금액':'','주문일':'','주문번호':'6342_0','판매처':'올리브영(셀아웃)','판매처코드':'10184'})]);
+ assert.deepEqual(C.normalize(C.readSheet(shell)).errors.map(e=>[e.row,e.message]),[[3,'관리번호·상품관리번호']],'상품 없는 주문 머리 행은 기본은 오류');
+ const sh=C.normalize(C.readSheet(shell),{skipAbnormal:true});
+ assert.equal(sh.lines.length,1);assert.equal(sh.errors.length,0);assert.deepEqual(sh.skipped.map(k=>[k.row,k.manage_no,k.reason]),[[3,'6','상품 없는 주문']]);
+ const manual=C.normalize(C.readSheet(html([mk({'관리번호':'9','상품관리번호':'91','주문번호':'S-1','주문일':'','발주일':'2026-09-11','판매처':'시딩(엔트로피)','판매처코드':'10201'})])));
+ assert.equal(manual.errors.length,0);assert.equal(manual.lines[0].ordered_on,'2026-09-11','주문일이 비면 발주일');assert.equal(manual.lines[0].ordered_on_from_collected,true);
  const ch=C.planChunks({lines:new Array(3001).fill(a),fileSha:'f'.repeat(64),fileName:'x.xls',basis:'collected',start:'2026-11-01',end:'2026-11-30'});
  assert.deepEqual(ch.map(c=>[c.chunk_no,c.chunk_count,c.lines.length]),[[1,3,1500],[2,3,1500],[3,3,1]]);
 });
@@ -36,6 +49,8 @@ async function db(){
   create function auth.jwt() returns jsonb language sql stable as $$select coalesce(nullif(current_setting('request.jwt.claims',true),''),'{}')::jsonb$$;
   grant usage on schema auth to authenticated;grant execute on function auth.jwt(),auth.uid() to authenticated;
   create table erp.b2c_sync_keys(key_hash text primary key,is_active boolean not null default true);
+  create table erp.common_order_channel(order_channel_id bigint primary key,channel_code text not null);
+  create table erp.sales_channel_daily_metric(order_channel_id bigint not null,metric_on date not null,our_sales_amount numeric,order_count integer,cancel_count integer,sold_quantity integer,return_amount numeric);
   create function erp.b2c_sync_key_ok(p_key text) returns boolean language sql stable security definer set search_path='' as $$
    select coalesce(length(p_key) between 32 and 200,false) and exists(select 1 from erp.b2c_sync_keys k where k.is_active and k.key_hash=encode(sha256(convert_to(p_key,'UTF8')),'hex'));$$;`);
  await d.exec(fs.readFileSync(path.join(__dirname,'../sql/kr-b2c.sql'),'utf8'));
@@ -95,6 +110,124 @@ test('kr_b2c_ingest: key required, upsert with change history, new sellers uncla
   assert.equal(s.products[0].code,'P1');
   const out=Page.render(r,'ALL','month').html;
   assert.match(out,/합계 제외/);assert.match(out,/59,000원/);assert.match(out,/주문일 기준 관리 실적/);
+ }finally{await d.close();}
+});
+
+test('get_kr_b2c_sales: 쿠팡 로켓그로스 = ERP 쿠팡 일별 − 이지어드민 쿠팡(10053), 2025-04-01~2026-08-31만',async()=>{
+ const d=await db();
+ try{
+  await d.query('insert into erp.b2c_sync_keys(key_hash) values($1)',[hash]);
+  await d.exec(`insert into erp.common_order_channel values(1,'COUPANG'),(2,'SMARTSTORE');
+   insert into erp.sales_channel_daily_metric values(1,'2026-08-02',100000,10,1,12,null),(1,'2026-09-02',50000,5,0,5,null),(2,'2026-08-02',70000,7,0,7,null),(1,'2025-03-31',90000,9,0,9,null);`);
+  await d.exec('set role anon');
+  await d.query('select public.kr_b2c_ingest($1,$2::jsonb)',[KEY,JSON.stringify(input([
+   line({manage_no:'7',product_manage_no:'71',order_number:'C-1',seller_code:'10053',seller_name:'쿠팡',ordered_on:'2026-08-02',collected_on:'2026-08-02',sale_amount:30000,product_qty:3}),
+   line({manage_no:'8',product_manage_no:'81',order_number:'C-2',seller_code:'10053',seller_name:'쿠팡',ordered_on:'2026-09-02',collected_on:'2026-09-02',sale_amount:50000,product_qty:5}),
+  ],'f',{coverage_start_on:'2026-08-01',coverage_end_on:'2026-09-30'}))]);
+  await d.exec('reset role');
+  await d.query("select set_config('request.jwt.claim.sub',$1,false),set_config('request.jwt.claims',$2,false)",['00000000-0000-0000-0000-000000000001',JSON.stringify({email:'member@entropymakeup.com'})]);
+  await d.exec('set role authenticated');
+  const r=(await d.query("select public.get_kr_b2c_sales('2025-03-01','2026-09-30') r")).rows[0].r;
+  const rg=r.daily.filter(x=>x.s==='ERP_COUPANG_RG').map(x=>[x.d,Number(x.rev),Number(x.orders),Number(x.units),Number(x.canceled)]);
+  assert.deepEqual(rg,[['2026-08-02',70000,8,9,1]],'100000−30000, 주문 (10−1)−1, 수량 12−3. 9월·2025-03은 기간 밖, 스마트스토어는 안 섞임');
+  const seller=r.sellers.find(x=>x.code==='ERP_COUPANG_RG');assert.deepEqual([seller.type,seller.brand],['A','엔트로피']);
+  const s=M.summarize(r,'ALL','month');
+  assert.equal(s.total.rev,70000+30000+50000,'로켓그로스도 합계에 들어감');
+  assert.equal(s.products.some(p=>p.sellers.includes('쿠팡 로켓그로스(ERP)')),false);
+ }finally{await d.close();}
+});
+
+test('네이버 정산 보완: 이지어드민에 없는 스마트스토어 주문만 EXT_NAVER_SS로 집계',async()=>{
+ const N=require('../tools/kr-b2c-naver-import.cjs');
+ const settle=N.parseCsv('﻿settleBasisDate,payDate,orderId,productOrderId,productOrderType,settleType,productId,productName,paySettleAmount\n'+
+  '2026-06-10,2026-06-01T10:00:00,2026060100000001,2026060100000011,PROD_ORDER,NORMAL_SETTLE_ORIGINAL,123,"브로우, 블리치",20000\n'+
+  '2026-06-10,2026-06-01T10:00:00,2026060100000001,2026060100000011,DELIVERY,NORMAL_SETTLE_ORIGINAL,,,3000\n'+
+  '2026-06-12,2026-06-02T10:00:00,2026060200000002,2026060200000022,PROD_ORDER,NORMAL_SETTLE_ORIGINAL,456,틴트,9000\n');
+ const status=N.parseCsv('상품주문번호,주문번호,주문일,상태,수량\n2026060100000011,2026060100000001,2026-06-01T23:30:00.000+09:00,PURCHASE_DECIDED,2\n2026060200000022,2026060200000002,2026-06-02T09:00:00.000+09:00,PURCHASE_DECIDED,1\n');
+ const {lines,errors}=N.buildLines(settle,status);
+ assert.deepEqual(errors,[]);
+ assert.deepEqual(lines.map(l=>[l.product_order_id,l.ordered_on,l.settle_amount,l.quantity,l.product_name]),[['2026060100000011','2026-06-01',20000,2,'브로우, 블리치'],['2026060200000022','2026-06-02',9000,1,'틴트']],'배송비 행은 빼고, 쉼표 든 상품명도 읽음');
+ assert.match(N.buildLines(settle,[]).errors[0],/상태 조회 결과에 없음/);
+ const d=await db();
+ try{
+  await d.query('insert into erp.b2c_sync_keys(key_hash) values($1)',[hash]);
+  await d.exec('set role anon');
+  const ing=x=>d.query('select public.kr_b2c_ingest_naver($1,$2::jsonb) r',[KEY,JSON.stringify(x)]).then(r=>r.rows[0].r);
+  await assert.rejects(()=>d.query('select public.kr_b2c_ingest_naver($1,$2::jsonb)',['x'.repeat(48),JSON.stringify({source_file_name:'s.csv',lines})]),/열쇠/);
+  assert.deepEqual(await ing({source_file_name:'s.csv',lines}),{new:2,changed:0,same:0});
+  assert.deepEqual(await ing({source_file_name:'s.csv',lines:[{...lines[0],settle_amount:19000},lines[1]]}),{new:0,changed:1,same:1});
+  await assert.rejects(()=>ing({source_file_name:'s.csv',lines:[{...lines[0],quantity:'1e3'}]}),/네이버 행/);
+  // 두 번째 주문은 이지어드민에도 있음(상품주문번호 = 주문상세번호) → 네이버 행은 안 씀
+  await d.query('select public.kr_b2c_ingest($1,$2::jsonb)',[KEY,JSON.stringify(input([
+   line({manage_no:'9',product_manage_no:'91',seller_code:'10051',seller_name:'스마트스토어',order_number:'2026060200000002',order_detail_number:'2026060200000022',ordered_on:'2026-06-02',collected_on:'2026-06-02',sale_amount:9500}),
+  ],'9',{coverage_start_on:'2026-06-01',coverage_end_on:'2026-06-30'}))]);
+  await d.exec('reset role');
+  await d.query("select set_config('request.jwt.claim.sub',$1,false),set_config('request.jwt.claims',$2,false)",['00000000-0000-0000-0000-000000000001',JSON.stringify({email:'member@entropymakeup.com'})]);
+  await d.exec('set role authenticated');
+  const r=(await d.query("select public.get_kr_b2c_sales('2026-06-01','2026-06-30') r")).rows[0].r;
+  const ext=r.daily.filter(x=>x.s==='EXT_NAVER_SS').map(x=>[x.d,Number(x.rev),x.orders,Number(x.units)]);
+  assert.deepEqual(ext,[['2026-06-01',19000,1,2]]);
+  assert.equal(Number(r.daily.find(x=>x.s==='10051').rev),9500,'이지어드민 행은 그대로');
+  assert.deepEqual(r.products.filter(p=>p.s==='EXT_NAVER_SS').map(p=>[p.code,p.name]),[['N:123','브로우, 블리치']]);
+  const sm=M.summarize(r,'ALL','month');assert.equal(sm.total.rev,28500);
+ }finally{await d.close();}
+});
+
+test('무신사 MFS 보완: 내보낸 엑셀을 읽어 이지어드민에 없는 주문만 EXT_MUSINSA_MFS로 집계',async()=>{
+ const X=require('../tools/kr-b2c-ext-import.cjs');
+ const cell=v=>`<Cell><Data ss:Type="String"><![CDATA[${v}]]></Data></Cell>`;
+ const row=a=>'<Row>'+a.map(cell).join('')+'</Row>\n';
+ const head=['주문일시','주문번호','주문일련번호','주문상태','클레임상태','상품번호','상품명','주문자','수량','판매가','물류 유형'];
+ const xml='﻿<?xml version="1.0"?><Workbook><Worksheet><Table>'+row(head)+
+  row(['2026.06.01 23:10','202606012310000001','400000001','구매확정','','111','튤 글로스 & 틴트','홍길동','2','18,000','MFS'])+
+  row(['2026.06.01 10:00','202606011000000002','400000002','결제완료','환불완료','222','참 틴트','김철수','1','16000','MFS'])+
+  row(['2026.06.02 09:00','202606020900000003','400000003','배송완료','환불완료','111','튤 글로스','이영희','1','18000','MFS'])+
+  '<Row><Cell ss:Index="2"><Data ss:Type="String">202606020900000004</Data></Cell></Row>'+
+  row(['2026.06.02 12:00','202606021200000005','400000005','구매확정','','333','브로우','박민수','1','12000','MFS'])+
+  '</Table></Worksheet></Workbook>';
+ const rows=X.parseSpreadsheetMl(xml);
+ assert.equal(rows.length,5);assert.equal(rows[0]['상품명'],'튤 글로스 & 틴트');assert.equal(rows[3]['주문번호'],'202606020900000004');
+ const bad=X.buildMusinsaMfs(rows);assert.equal(bad.errors.length,1,'번호 없는 행은 오류');
+ const {lines,errors}=X.buildMusinsaMfs(rows.filter((r,i)=>i!==3));
+ assert.deepEqual(errors,[]);
+ assert.deepEqual(lines.map(l=>[l.line_id,l.ordered_on,l.sale_amount,l.refund_amount,l.canceled,l.quantity,l.product_code]),[
+  ['400000001','2026-06-01',36000,0,false,2,'M:111'],['400000002','2026-06-01',16000,0,true,1,'M:222'],
+  ['400000003','2026-06-02',18000,18000,false,1,'M:111'],['400000005','2026-06-02',12000,0,false,1,'M:333']],'출고 전 환불=취소, 출고 뒤 환불=환불');
+ assert.ok(!JSON.stringify(lines).includes('홍길동'),'주문자 이름은 넣지 않음');
+ assert.equal(X.mergeLines([...lines,{...lines[0],sale_amount:1}]).find(l=>l.line_id==='400000001').sale_amount,1,'같은 일련번호는 뒤 값');
+ assert.throws(()=>X.parseArgs(['naver','a.xls']),/사용/);
+ // 모란디파크 스토어 주문내역(물류 유형 '파트너')은 musinsa-morandi로만 읽는다
+ const partner=rows.filter((r,i)=>i!==3).map(r=>({...r,'물류 유형':'파트너'}));
+ assert.equal(X.buildMusinsaMfs(partner).errors.length,4,'MFS로는 안 읽힘');
+ assert.deepEqual(X.SOURCES['musinsa-morandi'].build(partner).lines.map(l=>l.sale_amount),[36000,16000,18000,12000]);
+ assert.equal(X.SOURCES['musinsa-morandi'].seller,'EXT_MUSINSA_MORANDI');
+ assert.equal(X.parseArgs(['musinsa-morandi','a.xls']).source,'musinsa-morandi');
+ const d=await db();
+ try{
+  await d.query('insert into erp.b2c_sync_keys(key_hash) values($1)',[hash]);
+  await d.exec('set role anon');
+  const ing=x=>d.query('select public.kr_b2c_ingest_ext($1,$2::jsonb) r',[KEY,JSON.stringify(x)]).then(r=>r.rows[0].r);
+  await assert.rejects(()=>d.query('select public.kr_b2c_ingest_ext($1,$2::jsonb)',['x'.repeat(48),JSON.stringify({seller_code:'EXT_MUSINSA_MFS',source_file_name:'m.xls',lines})]),/열쇠/);
+  await assert.rejects(()=>ing({seller_code:'10052',source_file_name:'m.xls',lines}),/입력/,'EXT_ 판매처만');
+  await assert.rejects(()=>ing({seller_code:'EXT_NAVER_SS',source_file_name:'m.xls',lines}),/입력/,'네이버는 따로');
+  assert.deepEqual(await ing({seller_code:'EXT_MUSINSA_MFS',source_file_name:'m.xls',lines}),{new:4,changed:0,same:0});
+  assert.deepEqual(await ing({seller_code:'EXT_MUSINSA_MFS',source_file_name:'m.xls',lines:[{...lines[0],canceled:true},lines[1]]}),{new:0,changed:1,same:1});
+  await ing({seller_code:'EXT_MUSINSA_MFS',source_file_name:'m.xls',lines:[lines[0]]});
+  await assert.rejects(()=>ing({seller_code:'EXT_MUSINSA_MFS',source_file_name:'m.xls',lines:[{...lines[0],canceled:'yes'}]}),/판매처 행/);
+  // 마지막 상세는 이지어드민 무신사에도 있음(주문일련번호) → 보완 행은 안 씀.
+  // 첫 주문은 다른 상품만 이지어드민에 있음(주문번호만 같음, 혼합 출고) → 보완 행은 그대로 씀.
+  await d.query('select public.kr_b2c_ingest($1,$2::jsonb)',[KEY,JSON.stringify(input([
+   line({manage_no:'8',product_manage_no:'81',seller_code:'10052',seller_name:'무신사',order_number:'202606021200000005',order_detail_number:'400000005',ordered_on:'2026-06-02',collected_on:'2026-06-02',sale_amount:12000}),
+   line({manage_no:'7',product_manage_no:'71',seller_code:'10052',seller_name:'무신사',order_number:'202606012310000001',order_detail_number:'400000009',ordered_on:'2026-06-01',collected_on:'2026-06-01',sale_amount:5000}),
+  ],'8',{coverage_start_on:'2026-06-01',coverage_end_on:'2026-06-30'}))]);
+  await d.exec('reset role');
+  await d.query("select set_config('request.jwt.claim.sub',$1,false),set_config('request.jwt.claims',$2,false)",['00000000-0000-0000-0000-000000000001',JSON.stringify({email:'member@entropymakeup.com'})]);
+  await d.exec('set role authenticated');
+  const r=(await d.query("select public.get_kr_b2c_sales('2026-06-01','2026-06-30') r")).rows[0].r;
+  const ext=r.daily.filter(x=>x.s==='EXT_MUSINSA_MFS').map(x=>[x.d,Number(x.rev),Number(x.refund),x.orders,x.canceled,Number(x.units)]);
+  assert.deepEqual(ext,[['2026-06-01',36000,0,1,1,2],['2026-06-02',18000,18000,1,0,1]]);
+  assert.equal(r.daily.filter(x=>x.s==='10052').reduce((a,x)=>a+Number(x.rev),0),17000,'이지어드민 행은 그대로');
+  assert.deepEqual(r.products.filter(p=>p.s==='EXT_MUSINSA_MFS').map(p=>p.code).sort(),['M:111']);
  }finally{await d.close();}
 });
 

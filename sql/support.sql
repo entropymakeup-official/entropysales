@@ -84,7 +84,7 @@ alter table public.support_request_history drop constraint if exists support_req
 alter table public.support_request_history add constraint support_request_history_field_code_check
  check (field_code in ('created','status','due_date','result','invoice','details','flex'));
 
--- 종류별 상세(비공개: 요청자·담당자만). 키·값 검사는 화면(support-model.js FIELDS)이 한다.
+-- 종류별 상세(읽기는 회사 계정 전원, 고치기는 요청자·담당자). 키·값 검사는 화면(support-model.js FIELDS)이 한다.
 create table if not exists public.support_request_details (
  request_id uuid primary key references public.support_requests(id) on delete cascade,
  details jsonb not null default '{}'::jsonb,
@@ -119,7 +119,7 @@ language sql stable security definer set search_path='' as $$
   select 1 from public.support_handlers h where h.email=(select approval_private.current_email()) and h.is_active);
 $$;
 
--- 첨부를 볼 수 있는 사람: 담당자와 그 요청의 요청자
+-- 첨부를 올리고 상세를 고칠 수 있는 사람: 담당자와 그 요청의 요청자. 읽기는 회사 계정 전원(2026-12-08)
 create or replace function approval_private.support_can_see_files(p_request uuid) returns boolean
 language sql stable security definer set search_path='' as $$
  select (select approval_private.is_company_member()) and ((select approval_private.support_is_handler()) or exists(
@@ -138,6 +138,9 @@ $$;
 
 create or replace function approval_private.support_needs_flex(p_type text) returns boolean
 language sql immutable set search_path='' as $$ select p_type in ('tax_invoice','purchase_confirm','seal','payment'); $$;
+-- Flex 확인을 처리 단계로 옮긴 날. 이보다 먼저 올라온 요청은 Flex 없이도 처리할 수 있다.
+create or replace function approval_private.support_flex_since() returns timestamptz
+language sql immutable set search_path='' as $$ select timestamptz '2026-12-07 00:00:00+09'; $$;
 create or replace function approval_private.support_needs_result_file(p_type text) returns boolean
 language sql immutable set search_path='' as $$ select p_type in ('tax_invoice','purchase_confirm','certificate','business_doc','seal','payment'); $$;
 
@@ -169,7 +172,7 @@ begin
   end if;
   new.status_code := 'requested'; new.status_note_text := ''; new.result_text := ''; new.done_at := null;
   new.slack_ts := null; new.slack_state_code := 'pending'; new.created_at := now();
-  if approval_private.support_needs_flex(new.type_code) and new.flex_url = '' then raise exception 'SUPPORT_FLEX_REQUIRED'; end if;
+  -- Flex 링크는 등록 때가 아니라 처리 시작(처리중·완료) 때 확인한다. 요청과 Flex 상신을 동시에 진행할 수 있게.
   return new;
  end if;
 
@@ -193,11 +196,13 @@ begin
   end if;
  end if;
  if old.status_code = 'done' and summary_changed then raise exception 'SUPPORT_CLOSED'; end if;
- if new.type_code is distinct from old.type_code and approval_private.support_needs_flex(new.type_code) and new.flex_url = '' then
-  raise exception 'SUPPORT_FLEX_REQUIRED';
- end if;
  if status_changed then
   if not approval_private.support_transition_ok(old.status_code, new.status_code) then raise exception 'SUPPORT_BAD_TRANSITION'; end if;
+  -- 처리중·완료로 바꾸려면 Flex 링크가 있어야 한다. 규칙을 옮기기 전(2026-12-07)에 올라온 요청은 제외.
+  if new.status_code in ('in_progress','done') and approval_private.support_needs_flex(new.type_code) and new.flex_url = ''
+     and old.created_at >= approval_private.support_flex_since() then
+   raise exception 'SUPPORT_FLEX_REQUIRED';
+  end if;
   if (new.status_code = 'on_hold' or (old.status_code = 'done' and new.status_code = 'in_progress')) and new.status_note_text = '' then
    raise exception 'SUPPORT_NOTE_REQUIRED';
   end if;
@@ -352,6 +357,8 @@ grant execute on function approval_private.support_is_handler(),approval_private
 revoke all on function approval_private.support_details_stamp() from public,anon,authenticated;
 revoke all on function approval_private.support_needs_flex(text),approval_private.support_needs_result_file(text) from public,anon;
 grant execute on function approval_private.support_needs_flex(text),approval_private.support_needs_result_file(text) to authenticated;
+revoke all on function approval_private.support_flex_since() from public,anon;
+grant execute on function approval_private.support_flex_since() to authenticated;
 revoke all on function public.support_create_request(jsonb,jsonb) from public,anon;
 grant execute on function public.support_create_request(jsonb,jsonb) to authenticated;
 revoke all on function approval_private.support_requests_stamp(),approval_private.support_requests_log(),approval_private.support_files_stamp(),
@@ -385,7 +392,7 @@ drop policy if exists support_requests_update on public.support_requests;
 create policy support_requests_update on public.support_requests for update to authenticated
  using ((select approval_private.is_company_member())) with check ((select approval_private.is_company_member()));
 drop policy if exists support_files_read on public.support_request_files;
-create policy support_files_read on public.support_request_files for select to authenticated using ((select approval_private.support_can_see_files(request_id)));
+create policy support_files_read on public.support_request_files for select to authenticated using ((select approval_private.is_company_member()));
 drop policy if exists support_files_insert on public.support_request_files;
 create policy support_files_insert on public.support_request_files for insert to authenticated with check ((select approval_private.support_can_see_files(request_id)));
 drop policy if exists support_files_delete on public.support_request_files;
@@ -402,7 +409,7 @@ create policy support_comments_delete on public.support_request_comments for del
 drop policy if exists support_history_read on public.support_request_history;
 create policy support_history_read on public.support_request_history for select to authenticated using ((select approval_private.is_company_member()));
 drop policy if exists support_details_read on public.support_request_details;
-create policy support_details_read on public.support_request_details for select to authenticated using ((select approval_private.support_can_see_files(request_id)));
+create policy support_details_read on public.support_request_details for select to authenticated using ((select approval_private.is_company_member()));
 -- 넣기·고치기: 담당자는 완료·취소 전, 요청자는 "요청" 상태일 때만
 drop policy if exists support_details_insert on public.support_request_details;
 create policy support_details_insert on public.support_request_details for insert to authenticated with check (exists(

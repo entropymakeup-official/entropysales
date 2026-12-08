@@ -21,7 +21,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
 <link rel="stylesheet" href="style.css?v=20261109-consign-4"/>
 <link rel="stylesheet" href="request-editor.css?v=20260929-1">
-<script src="request-editor.js?v=20261109-free-close-1" defer></script>
+<script src="request-editor.js?v=20261207-provisional-1" defer></script>
 </head>
 <body>
   </div>
@@ -123,11 +123,11 @@
     <div class="ni" hidden style="display:none" onclick="go('calendar')" id="nav-calendar"><i class="ti ti-calendar"></i>달력</div>
     <div class="ns">제품</div>
     <div class="ni" onclick="go('productmaster')" id="nav-productmaster"><i class="ti ti-box"></i>제품 마스터 <span style="margin-left:auto;font-size:9px;opacity:.6">조회</span></div>
+    <div class="ni" onclick="go('products')" id="nav-products"><i class="ti ti-box"></i>제품 목록</div>
     <div class="ns">서류</div>
     <a class="ni" href="admin.html"><i class="ti ti-checklist"></i>변경 요청 · 관리자 승인</a>
     <div class="ni" onclick="go('docs')" id="nav-docs"><i class="ti ti-folder"></i>서류 관리</div>
     <div class="ns" hidden style="display:none">설정</div>
-    <div class="ni" hidden style="display:none" onclick="go('products')" id="nav-products"><i class="ti ti-box"></i>제품 목록</div>
   </div>
   <div class="main">
     <div class="topbar"><button id="hamburger" onclick="toggleSidebar()"><i class="ti ti-menu-2"></i></button>
@@ -158,7 +158,7 @@
       <div class="fg"><label>출고 상태</label><select id="inv-ship"><option>준비중</option><option>출고완료</option><option>출고완료(증빙없음)</option></select></div>
     </div>
     <div class="frow c3">
-      <div class="fg"><label>Status</label><select id="inv-status"><option>Ordered</option><option>Paid</option><option>Closed</option><option>Cancelled</option></select></div>
+      <div class="fg"><label>Status</label><select id="inv-status"><option value="Provisional">Provisional (가발주)</option><option>Ordered</option><option>Paid</option><option>Closed</option><option>Cancelled</option></select></div>
       <div class="fg"><label>FOC 금액</label><input id="inv-foc" type="number" value="0"/></div>
       <div class="fg"><label id="inv-note-label" for="inv-note">메모</label><input id="inv-note"/></div>
     </div>
@@ -684,15 +684,15 @@
 </div>
 
 <script src="change-summary.js?v=20261126-supplier-profile-1"></script>
-<script src="change-requests.js?v=20261201-reason-prefix-1"></script>
+<script src="change-requests.js?v=20261204-initial-session-1"></script>
 <script src="drive-documents.js?v=20261103-new-invoice-docs-1"></script>
 <script src="invoice-amounts.js?v=20261027-ship-mode-1"></script>
 <script src="customer-prices.js?v=20261123-customer-retail-1"></script>
-<script src="dashboard-model.js?v=20261113-ship-month-1"></script>
+<script src="dashboard-model.js?v=20261207-provisional-1"></script>
 <script src="tax-ledger.js?v=20261002-tax-ledger-1"></script>
 <script src="tax-issuance.js?v=20261127-tax-issuance-1"></script>
-<script src="consignment-settlement.js?v=20261109-consign-5"></script>
-<script src="dashboard-ui.js?v=20261109-consign-2"></script>
+<script src="consignment-settlement.js?v=20261207-provisional-1"></script>
+<script src="dashboard-ui.js?v=20261207-provisional-1"></script>
 <script src="sheet-sync-status.js?v=20260911-evidence-amount-1"></script>
 <script src="inventory-history.js?v=20260911-evidence-amount-1"></script>
 <script src="inventory-monthly.js?v=20260911-evidence-amount-1"></script>
@@ -702,18 +702,18 @@
 <link rel="stylesheet" href="team-tasks.css?v=20261020-team-tasks-14">
 <script src="team-tasks.js?v=20261020-team-tasks-14"></script>
 <link rel="stylesheet" href="logistics.css?v=20261123-standalone-1">
-<script src="logistics-model.js?v=20261123-standalone-1"></script>
+<script src="logistics-model.js?v=20261204-sales-channel-1"></script>
 <script src="fassto-forms.js?v=20261123-standalone-1"></script>
-<script src="logistics.js?v=20261127-fassto-api-1"></script>
+<script src="logistics.js?v=20261204-sales-channel-1"></script>
 <script src="support-model.js?v=20261201-details-1"></script>
-<script src="support.js?v=20261201-details-1"></script>
+<script src="support.js?v=20261208-read-1"></script>
 <script src="us-b2c-model.js?v=20261202-b2c-tabs-1"></script>
 <script src="us-b2c.js?v=20261202-b2c-tabs-1"></script>
-<script src="kr-b2c-model.js?v=20261203-kr-b2c-1"></script>
-<script src="kr-b2c.js?v=20261203-kr-b2c-1"></script>
+<script src="kr-b2c-model.js?v=20261208-kr-b2c-morandi"></script>
+<script src="kr-b2c.js?v=20261208-kr-b2c-morandi"></script>
 <link rel="stylesheet" href="product-master.css?v=20260929-2">
 <script src="product-master.js?v=20260929-2"></script>
-  <script src="app.js?v=ed10ac12848f"></script>
+  <script src="app.js?v=d9dc750367f0"></script>
 <script>globalThis.productMaster=ProductMaster.mount({document,client:sb});</script>
 <script>globalThis.teamTasks=TeamTasks.mount({document,sb,onMessage:message=>toast(message),collectorUrl:'https://claude.ai/artifact/2gimm24MrCNiNVf8cFXLss',routineUrl:'team-tasks-routine.txt?v=20261020-team-tasks-14'});</script>
 <script>globalThis.logistics=LogisticsPage.mountTab({document,client:sb,onMessage:m=>toast(m),pageUrl:'logistics.html'});</script>

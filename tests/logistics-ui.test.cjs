@@ -18,7 +18,7 @@ function fakeClient(handler){
  const rpc=(fn,args)=>{const q={table:'rpc:'+fn,ops:[['rpc',args]]};calls.push(q);return Promise.resolve(handler(q));};
  return {client:{from:builder,storage,rpc},calls};
 }
-const draft={type_code:'quick',title_text:'퀵',team_code:'global',counterparty_text:'비주그룹',want_date:'2026-11-20',ship_mode_code:'quick'};
+const draft={type_code:'quick',title_text:'퀵',team_code:'global',sales_channel_code:'global_b2b',counterparty_text:'비주그룹',want_date:'2026-11-20',ship_mode_code:'quick'};
 
 test('등록은 검증을 통과해야 하고, 반환 행이 있어야 성공이다',async()=>{
  const {client,calls}=fakeClient(q=>q.table==='logistics_requests'?{data:{id:'r1',...draft},error:null}:{data:null,error:null});
@@ -108,7 +108,7 @@ test('loadAll: 열린 요청과 최근 닫힌 요청을 합치고, 첨부는 요
 
 // ── 계산·렌더링 ──
 // NOW = 2026-11-20(금) 10:00 KST. 이번 주는 11-16(월)~11-22(일).
-const R=(id,over)=>({id,type_code:'quick',title_text:'요청 '+id,counterparty_text:'c',status_code:'requested',ship_mode_code:'quick',team_code:'global',requester_email:'req@entropymakeup.com',want_date:null,created_at:'2026-11-18T00:00:00Z',...over});
+const R=(id,over)=>({id,type_code:'quick',title_text:'요청 '+id,counterparty_text:'c',status_code:'requested',ship_mode_code:'quick',team_code:'global',sales_channel_code:'global_b2b',requester_email:'req@entropymakeup.com',want_date:null,created_at:'2026-11-18T00:00:00Z',...over});
 const KPI_ROWS=[R('a',{want_date:'2026-11-19'}),R('b',{status_code:'accepted',want_date:'2026-11-20'}),R('c',{status_code:'preparing'}),
  R('d',{status_code:'on_hold',want_date:'2026-11-18'}),R('e',{status_code:'shipped',shipped_on:'2026-11-16',want_date:'2026-11-10'}),
  R('f',{status_code:'shipped',shipped_on:'2026-11-15'}),R('g',{status_code:'canceled',want_date:'2026-11-01'})];
@@ -357,7 +357,7 @@ test('mountTab: 결과 수정은 창 안에서 퀵비 숫자와 해외 ETD를 �
 });
 
 test('mountTab: 요약 수정은 담당자면 해외 칸까지, 요청자면 해외 칸 없이 이전 상태 조건으로 저장한다',async()=>{
- const vals={type_code:'b2b',title_text:'새 제목',team_code:'global',counterparty_text:'c',want_date:'',ship_mode_code:'air',qty_summary_text:'',note_text:'',invoice_id:'',packing_code:'done',etd_on:'2026-12-01',forwarder_text:'DHL'};
+ const vals={type_code:'b2b',title_text:'새 제목',team_code:'global',sales_channel_code:'global_b2b',counterparty_text:'c',want_date:'',ship_mode_code:'air',qty_summary_text:'',note_text:'',invoice_id:'',packing_code:'done',etd_on:'2026-12-01',forwarder_text:'DHL'};
  const t=setup({rows:[R('r1',{type_code:'b2b',ship_mode_code:'air',status_code:'accepted',title_text:'옛 제목'})]});
  await t.page.show();await t.page.openDetail('r1');
  click(t.d,{act:'edit-summary'});
@@ -385,7 +385,7 @@ test('mountTab: 요약 수정 폼을 연 뒤 다른 요청을 골라도 폼을 �
  await t.page.show();await t.page.openDetail('r1');
  click(t.d,{act:'edit-summary'});
  await t.page.openDetail('r2');
- await submit(t.d,{type_code:'b2b',title_text:'A 수정',team_code:'global',counterparty_text:'c',want_date:'',ship_mode_code:'air',qty_summary_text:'',note_text:'',invoice_id:'',packing_code:'',etd_on:'',forwarder_text:''},'edit');
+ await submit(t.d,{type_code:'b2b',title_text:'A 수정',team_code:'global',sales_channel_code:'global_b2b',counterparty_text:'c',want_date:'',ship_mode_code:'air',qty_summary_text:'',note_text:'',invoice_id:'',packing_code:'',etd_on:'',forwarder_text:''},'edit');
  assert.equal(t.updates.length,1);
  assert.deepEqual(t.updates[0].ops.filter(o=>o[0]==='eq'),[['eq','id','r1'],['eq','status_code','accepted']]);
 });
@@ -402,7 +402,7 @@ test('mountTab: 새 요청 뒤 일부 파일만 실패하면 요청은 올라갔
  assert.equal(t.d.els['lg-form'].open,true);
  assert.ok(t.d.els['lg-form'].innerHTML.includes('새 물류 요청'));
  t.d.document.getElementById('lg-f-files').files=[{name:'ok.xlsx',size:10},{name:'bad.xlsx',size:10}];
- await submit(t.d,{type_code:'quick',title_text:'퀵',team_code:'global',counterparty_text:'비주그룹',want_date:'',ship_mode_code:'quick',qty_summary_text:'',note_text:'',invoice_id:''},'create');
+ await submit(t.d,{type_code:'quick',title_text:'퀵',team_code:'global',sales_channel_code:'global_b2b',counterparty_text:'비주그룹',want_date:'',ship_mode_code:'quick',qty_summary_text:'',note_text:'',invoice_id:''},'create');
  assert.equal(created,true);
  assert.match(t.messages.at(-1),/요청은 올라갔고, bad\.xlsx 파일은 올리지 못했어요/);
  assert.ok(!t.messages.at(-1).includes('ok.xlsx'));
@@ -414,6 +414,7 @@ test('mountTab: 새 요청 뒤 일부 파일만 실패하면 요청은 올라갔
  const bad=setup({rows:[]});await bad.page.show();click(bad.d,{act:'new'});
  await submit(bad.d,{type_code:'',title_text:''},'create');
  assert.match(bad.d.els['lg-form-error'].textContent,/유형을 골라 주세요/);
+ assert.match(bad.d.els['lg-form-error'].textContent,/매출 구분을 골라 주세요/);
 });
 
 test('mountTab: 첨부·댓글 지우기는 먼저 확인하고, 취소하면 아무것도 보내지 않는다',async()=>{
@@ -486,7 +487,7 @@ test('대시보드: 메뉴는 go(\'logistics\') 탭이고, 스크립트·스타�
  assert.ok(index.includes(`<div class="ni" onclick="go('logistics')" id="nav-logistics"><i class="ti ti-truck"></i>물류 요청</div>`));
  assert.ok(!index.includes('href="logistics.html"'));
  assert.ok(index.includes('<link rel="stylesheet" href="logistics.css?v=20261123-standalone-1">'));
- const iModel=index.indexOf('<script src="logistics-model.js?v=20261123-standalone-1"></script>'),iForms=index.indexOf('<script src="fassto-forms.js?v=20261123-standalone-1"></script>'),iPage=index.indexOf('<script src="logistics.js?v=20261127-fassto-api-1"></script>');
+ const iModel=index.indexOf('<script src="logistics-model.js?v=20261204-sales-channel-1"></script>'),iForms=index.indexOf('<script src="fassto-forms.js?v=20261123-standalone-1"></script>'),iPage=index.indexOf('<script src="logistics.js?v=20261204-sales-channel-1"></script>');
  const iXlsx=index.indexOf('<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>');
  const iApp=index.indexOf('<script src="app.js?v='),iMount=index.indexOf("globalThis.logistics=LogisticsPage.mountTab({document,client:sb,onMessage:m=>toast(m),pageUrl:'logistics.html'});");
  assert.ok(iXlsx>0&&iXlsx<iModel&&iModel<iForms&&iForms<iPage&&iPage<iApp&&iApp<iMount);
@@ -564,7 +565,7 @@ test('mountTab: 저장하는 동안 Esc로 상세·입력 창이 닫히지 않�
   return null;}});
  await c.page.show();click(c.d,{act:'new'});
  c.d.document.getElementById('lg-f-files').files=[{name:'a.xlsx',size:3}];
- const s=submit(c.d,{type_code:'quick',title_text:'퀵',team_code:'global',counterparty_text:'x',want_date:'',ship_mode_code:'quick'},'create');
+ const s=submit(c.d,{type_code:'quick',title_text:'퀵',team_code:'global',sales_channel_code:'global_b2b',counterparty_text:'x',want_date:'',ship_mode_code:'quick'},'create');
  await new Promise(r=>setImmediate(r));
  c.d.els['lg-form'].oncancel({preventDefault(){}});
  assert.equal(c.d.els['lg-form'].open,true);
@@ -593,7 +594,7 @@ test('mountTab: 연결 주문을 못 불러와도 요약 수정이 invoice_id를
  await t.page.show();await t.page.openDetail('r1');
  click(t.d,{act:'edit-summary'});
  assert.ok(t.d.els['lg-form'].innerHTML.includes('<option value="inv-old" selected>현재 연결 주문(목록에 없음)</option>'));
- await submit(t.d,{type_code:'quick',title_text:'제목만 수정',team_code:'global',counterparty_text:'c',want_date:'',ship_mode_code:'quick',qty_summary_text:'',note_text:'',invoice_id:'inv-old'},'edit');
+ await submit(t.d,{type_code:'quick',title_text:'제목만 수정',team_code:'global',sales_channel_code:'global_b2b',counterparty_text:'c',want_date:'',ship_mode_code:'quick',qty_summary_text:'',note_text:'',invoice_id:'inv-old'},'edit');
  assert.equal(t.updates[0].ops[0][1].invoice_id,'inv-old');
  assert.ok(!P.renderForm({invoice_id:'i1'},{invoices:[{id:'i1',no:'N1'}],mode:'edit'}).includes('목록에 없음'));
 });
@@ -613,7 +614,7 @@ test('mountTab: STALE이면 최신 행을 다시 불러와 창을 새로 그리�
  const rows2=[R('r2',{status_code:'accepted'})];let m=0;
  const e=setup({rows:rows2,onUpdate:()=>{m++;if(m===1){rows2[0]={...rows2[0],status_code:'preparing'};return {data:[],error:null};}return {data:[{id:'r2'}],error:null};}});
  await e.page.show();await e.page.openDetail('r2');click(e.d,{act:'edit-summary'});
- const vals={type_code:'quick',title_text:'t',team_code:'global',counterparty_text:'c',want_date:'',ship_mode_code:'quick',qty_summary_text:'',note_text:'',invoice_id:''};
+ const vals={type_code:'quick',title_text:'t',team_code:'global',sales_channel_code:'global_b2b',counterparty_text:'c',want_date:'',ship_mode_code:'quick',qty_summary_text:'',note_text:'',invoice_id:''};
  await submit(e.d,vals,'edit');
  assert.match(e.d.els['lg-form-error'].textContent,/다른 사람이 먼저 바꿨어요/);assert.equal(e.d.els['lg-form'].open,true);
  await submit(e.d,vals,'edit');
@@ -735,7 +736,7 @@ test('mountTab: 새 요청에서 택배를 고르면 받는 곳·품목 칸이 �
  assert.equal(t.d.els['lg-item-warn-0'].textContent,'출고 가능 150개보다 많아요.'); // 경고만, 막지 않는다
  t.d.els.content.onchange({target:{name:'item_lot_0',value:'L2',dataset:{itemField:'lot',line:'0'}}});
  assert.deepEqual([t.page.state.formFassto.items[0].lot_text,t.page.state.formFassto.items[0].expires_on],['L2','2028-06-30']);
- await submit(t.d,{type_code:'sample',title_text:'샘플',team_code:'global',counterparty_text:'가짜 바이어',want_date:'',ship_mode_code:'parcel',qty_summary_text:'',note_text:'',invoice_id:'',
+ await submit(t.d,{type_code:'sample',title_text:'샘플',team_code:'global',sales_channel_code:'global_b2b',counterparty_text:'가짜 바이어',want_date:'',ship_mode_code:'parcel',qty_summary_text:'',note_text:'',invoice_id:'',
   r_name_text:'홍길동',r_phone_text:'010-0000-0000',r_postal_text:'',r_address1_text:'가짜시 가짜로 1',r_address2_text:'',item_qty_0:'2',item_lot_0:'L2'},'create');
  assert.deepEqual(order,['request','recipient','items']);
  const up=t.calls.find(c=>c.table==='logistics_request_recipients'&&c.ops[0][0]==='upsert');
@@ -755,7 +756,7 @@ test('mountTab: 품목 저장이 실패해도 요청은 올라갔다고 알리�
  await t.page.show();click(t.d,{act:'new'});
  t.d.els.content.onchange({target:{name:'ship_mode_code',value:'direct',dataset:{}}});
  t.d.els.content.oninput({target:{id:'lg-item-q',value:'쇼핑',dataset:{}}});click(t.d,{itemAdd:'A-9'});
- const vals={type_code:'b2b',title_text:'직납',team_code:'domestic',counterparty_text:'가짜 매장',want_date:'',ship_mode_code:'direct',qty_summary_text:'',note_text:'',invoice_id:''};
+ const vals={type_code:'b2b',title_text:'직납',team_code:'domestic',sales_channel_code:'domestic_b2b',counterparty_text:'가짜 매장',want_date:'',ship_mode_code:'direct',qty_summary_text:'',note_text:'',invoice_id:''};
  await submit(t.d,{...vals,item_qty_0:'0'},'create');
  assert.match(t.d.els['lg-form-error'].textContent,/1번째 품목의 수량을 1 이상의 정수로 적어 주세요/);
  assert.ok(!t.calls.some(c=>c.table==='logistics_requests'&&c.ops[0][0]==='insert'));
@@ -804,7 +805,7 @@ test('mountTab: 다른 직원은 받는 곳을 부르지 않고, 요약 수정�
  await t.page.show();await t.page.openDetail('r1');
  click(t.d,{act:'edit-summary'});
  assert.ok(t.d.els['lg-form'].innerHTML.includes('name="r_courier_text"'));
- const summary={type_code:'quick',title_text:'요청 r1',team_code:'global',counterparty_text:'c',want_date:'',ship_mode_code:'express',qty_summary_text:'',note_text:'',invoice_id:''};
+ const summary={type_code:'quick',title_text:'요청 r1',team_code:'global',sales_channel_code:'global_b2b',counterparty_text:'c',want_date:'',ship_mode_code:'express',qty_summary_text:'',note_text:'',invoice_id:''};
  await submit(t.d,{...summary,r_courier_text:'FEDEX',r_incoterms_code:'DAP',item_qty_0:'2',item_unit_price_0:'10'},'edit');
  const up=t.calls.filter(c=>c.table==='logistics_request_recipients'&&c.ops[0][0]==='upsert');
  assert.equal(up.length,1);assert.deepEqual([up[0].ops[0][1].courier_text,up[0].ops[0][1].incoterms_code],['FEDEX','DAP']);
@@ -872,7 +873,7 @@ test('mountTab: 요약 수정을 저장하면 지난 파스토 내려받기 오�
  click(t.d,{act:'fassto-download'});
  assert.match(t.d.els['lg-detail'].innerHTML,/전화 칸이 비어 있어요/);
  click(t.d,{act:'edit-summary'});
- await submit(t.d,{type_code:'quick',title_text:'요청 r1',team_code:'global',counterparty_text:'c',want_date:'',ship_mode_code:'parcel',qty_summary_text:'',note_text:'',invoice_id:'',
+ await submit(t.d,{type_code:'quick',title_text:'요청 r1',team_code:'global',sales_channel_code:'global_b2b',counterparty_text:'c',want_date:'',ship_mode_code:'parcel',qty_summary_text:'',note_text:'',invoice_id:'',
   r_name_text:'홍길동',r_phone_text:'010-0000-0000',r_address1_text:'가짜시 가짜로 1',item_qty_0:'2'},'edit');
  assert.match(t.d.els['lg-detail'].innerHTML,/요약을 저장했어요/);
  assert.ok(!t.d.els['lg-detail'].innerHTML.includes('전화 칸이 비어 있어요')&&!t.d.els['lg-detail'].innerHTML.includes('내려받지 않았어요'));
@@ -911,7 +912,7 @@ test('mountTab: 요약은 저장됐는데 받는 곳·품목 저장이 실패하
    return null;}});
  await t.page.show();await t.page.openDetail('r1');
  click(t.d,{act:'edit-summary'});
- await submit(t.d,{type_code:'quick',title_text:'새 제목 r1',team_code:'global',counterparty_text:'c',want_date:'',ship_mode_code:'express',qty_summary_text:'',note_text:'',invoice_id:'',r_name_text:'New Buyer',item_qty_0:'3',item_unit_price_0:'10'},'edit');
+ await submit(t.d,{type_code:'quick',title_text:'새 제목 r1',team_code:'global',sales_channel_code:'global_b2b',counterparty_text:'c',want_date:'',ship_mode_code:'express',qty_summary_text:'',note_text:'',invoice_id:'',r_name_text:'New Buyer',item_qty_0:'3',item_unit_price_0:'10'},'edit');
  assert.match(t.d.els['lg-form-error'].textContent,/요약은 저장했지만 받는 곳·품목은 저장하지 못했어요/);
  assert.ok(t.d.els['lg-list'].innerHTML.includes('새 제목 r1')); // 지난 요약이 아니라 저장된 요약
  assert.ok(t.d.els['lg-detail'].innerHTML.includes('새 제목 r1'));
@@ -1009,4 +1010,20 @@ test('F6 파스토 동기화: 평일 08:30~19:00(KST)에 30분 넘게 동기화�
  assert.ok(at(Date.UTC(2026,10,20,10,0)).includes('11/19 18:00 정상')); // 금 19:00
  assert.ok(at(Date.UTC(2026,10,21,1)).includes('11/19 18:00 정상')); // 토 10:00
  assert.ok(P.renderStockBanner({...stock,deliverySync:{...ds,synced_at:'2026-11-20T00:31:00Z'}},NOW).includes('09:31 정상')); // 29분
+});
+
+test('매출 구분: 입력 창에서 고르고, 목록·상세에 보이며, 비어 있으면 미분류, 이력은 이름으로 보인다',()=>{
+ const form=P.renderForm({type_code:'b2b',ship_mode_code:'air',sales_channel_code:'domestic_b2c'},{invoices:[]});
+ assert.ok(form.includes('id="lg-f-sales_channel_code" name="sales_channel_code"'));
+ for(const v of ['해외 B2B','국내 B2B','해외 B2C','국내 B2C','매출 아님'])assert.ok(form.includes(v),v);
+ assert.match(form,/<option value="domestic_b2c" selected>/);
+ const list=P.renderList([R('a',{sales_channel_code:'global_b2b'}),R('b',{sales_channel_code:null})],{nowMs:NOW,files:[],people:[],handlers:[]});
+ assert.ok(list.includes('<th>매출 구분</th>'));
+ assert.ok(list.includes('해외 B2B'));
+ assert.ok(list.includes('미분류'));
+ const ctx={nowMs:NOW,email:'handler@entropymakeup.com',isHandler:true,people:[],handlers:[],files:[],comments:[],
+  history:[{field_code:'channel',from_text:'',to_text:'none',changed_at:'2026-12-04T00:00:00Z',changed_by_text:'system'}]};
+ const detail=P.renderDetail(R('a',{sales_channel_code:'none'}),ctx);
+ assert.match(detail,/<dt>매출 구분<\/dt><dd>매출 아님<\/dd>/);
+ assert.ok(detail.includes('매출 구분: 미분류 → 매출 아님'));
 });

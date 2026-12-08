@@ -8,6 +8,7 @@ exclude:
   - "*.py"
   - package.json
   - package-lock.json
+  - flex-rules.example.json
   - docs
   - tests
   - sql
