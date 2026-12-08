@@ -167,7 +167,8 @@ alter table erp.kr_b2c_sellers drop constraint if exists kr_b2c_sellers_seller_c
 alter table erp.kr_b2c_sellers add constraint kr_b2c_sellers_seller_code_check check (seller_code ~ '^([0-9]{1,10}|(ERP|EXT)_[A-Z_]{2,30})$');
 insert into erp.kr_b2c_sellers(seller_code,seller_name,brand_text,type_code,note_text) values
  ('ERP_COUPANG_RG','쿠팡 로켓그로스(ERP)','엔트로피','A','ERP 쿠팡 일별 매출 − 이지어드민 쿠팡(10053). 사용자 지정 2026-12-08'),
- ('EXT_NAVER_SS','스마트스토어(네이버 정산 보완)','엔트로피','A','이지어드민에 없는 엔트로피 스마트스토어 주문, 네이버 건별 정산 기준. 사용자 지정 2026-12-08')
+ ('EXT_NAVER_SS','스마트스토어(네이버 정산 보완)','엔트로피','A','이지어드민에 없는 엔트로피 스마트스토어 주문, 네이버 건별 정산 기준. 사용자 지정 2026-12-08'),
+ ('EXT_MUSINSA_MFS','무신사 MFS(파트너센터 보완)','엔트로피','A','무신사 풀필먼트(MFS) 출고 주문. 이지어드민을 거치지 않아 파트너센터 MFS 주문내역으로 채움. 사용자 지정 2026-12-08')
 on conflict (seller_code) do nothing;
 
 -- 스마트스토어(엔트로피) 상품주문 중 이지어드민에 없는 것을 채우는 네이버 건별 정산 행(상품주문번호 하나에 한 행).
@@ -193,6 +194,30 @@ create index if not exists kr_b2c_order_lines_order_number_idx on erp.kr_b2c_ord
 create index if not exists kr_b2c_order_lines_detail_idx on erp.kr_b2c_order_lines(order_detail_number);
 alter table erp.kr_b2c_naver_lines enable row level security;
 revoke all on erp.kr_b2c_naver_lines from public, anon, authenticated;
+
+-- 이지어드민을 거치지 않는 판매처 주문을 판매처 자료로 채우는 행(판매처 주문 상세번호 하나에 한 행). 판매처 코드는 EXT_로 시작한다.
+-- 무신사 MFS(EXT_MUSINSA_MFS): 무신사 창고에서 바로 나가 이지어드민에 주문이 없다. 금액 = 판매가×수량(이지어드민 무신사와 같은 기준).
+-- 같은 주문이 이지어드민에 있으면(주문번호 또는 주문 상세번호) 조회할 때 이 행은 쓰지 않는다. 구매자·수령자 정보는 받지 않는다.
+create table if not exists erp.kr_b2c_ext_lines (
+ seller_code text not null references erp.kr_b2c_sellers(seller_code) check (seller_code like 'EXT\_%'),
+ line_id text not null check (line_id ~ '^[0-9A-Za-z_-]{1,40}$'),
+ order_id text not null check (order_id ~ '^[0-9A-Za-z_-]{1,40}$'),
+ ordered_on date not null,
+ product_code text not null default '' check (length(product_code) <= 40),
+ product_name text not null default '' check (length(product_name) <= 300),
+ quantity integer not null check (quantity between 0 and 100000),
+ sale_amount bigint not null,
+ refund_amount bigint not null default 0,
+ canceled boolean not null default false,
+ status_text text not null default '' check (length(status_text) <= 60),
+ source_file_name text not null check (length(source_file_name) between 1 and 200),
+ loaded_at timestamptz not null default now(),
+ updated_at timestamptz not null default now(),
+ primary key (seller_code, line_id)
+);
+create index if not exists kr_b2c_ext_lines_ordered_idx on erp.kr_b2c_ext_lines(ordered_on);
+alter table erp.kr_b2c_ext_lines enable row level security;
+revoke all on erp.kr_b2c_ext_lines from public, anon, authenticated;
 
 create or replace function erp.kr_b2c_line_record(l erp.kr_b2c_order_lines) returns jsonb
 language sql immutable set search_path='' as $$
@@ -298,6 +323,44 @@ begin
  return jsonb_build_object('new',n_new,'changed',n_changed,'same',n_same);
 end; $$;
 
+-- 판매처 자료 행 넣기(tools/kr-b2c-ext-import.cjs). 판매처 코드 + 주문 상세번호 기준으로 새로 넣거나 최신 값으로 덮는다.
+create or replace function public.kr_b2c_ingest_ext(p_key text, p_input jsonb) returns jsonb
+language plpgsql security definer set search_path='' as $$
+declare l jsonb; s text; n_new integer:=0; n_changed integer:=0; n_same integer:=0; cur erp.kr_b2c_ext_lines%rowtype;
+begin
+ if not erp.b2c_sync_key_ok(p_key) then raise exception '자동 업데이트 열쇠가 맞지 않습니다.' using errcode='42501'; end if;
+ s:=p_input->>'seller_code';
+ if jsonb_typeof(p_input) is distinct from 'object' or jsonb_typeof(p_input->'lines') is distinct from 'array' or jsonb_array_length(p_input->'lines')>3000
+  or length(coalesce(p_input->>'source_file_name','')) not between 1 and 200
+  or coalesce(s,'') not like 'EXT\_%' or s='EXT_NAVER_SS' or not exists(select 1 from erp.kr_b2c_sellers where seller_code=s)
+ then raise exception '입력을 확인해 주세요.'; end if;
+ perform pg_advisory_xact_lock(26120801);
+ for l in select value from jsonb_array_elements(p_input->'lines') loop
+  if coalesce(l->>'line_id','') !~ '^[0-9A-Za-z_-]{1,40}$' or coalesce(l->>'order_id','') !~ '^[0-9A-Za-z_-]{1,40}$'
+   or coalesce(l->>'ordered_on','') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' or coalesce(l->>'quantity','') !~ '^[0-9]{1,6}$'
+   or coalesce(l->>'sale_amount','') !~ '^-?[0-9]{1,10}$' or coalesce(l->>'refund_amount','0') !~ '^-?[0-9]{1,10}$'
+   or jsonb_typeof(coalesce(l->'canceled','false'::jsonb)) <> 'boolean'
+   or length(coalesce(l->>'product_name',''))>300 or length(coalesce(l->>'product_code',''))>40 or length(coalesce(l->>'status_text',''))>60
+  then raise exception '판매처 행을 확인해 주세요: 상세번호 %',left(coalesce(l->>'line_id',''),40); end if;
+  cur:=null;
+  select * into cur from erp.kr_b2c_ext_lines where seller_code=s and line_id=l->>'line_id' for update;
+  if cur.line_id is null then
+   insert into erp.kr_b2c_ext_lines(seller_code,line_id,order_id,ordered_on,product_code,product_name,quantity,sale_amount,refund_amount,canceled,status_text,source_file_name)
+    values(s,l->>'line_id',l->>'order_id',(l->>'ordered_on')::date,coalesce(l->>'product_code',''),coalesce(l->>'product_name',''),(l->>'quantity')::integer,
+     (l->>'sale_amount')::bigint,coalesce((l->>'refund_amount')::bigint,0),coalesce((l->>'canceled')::boolean,false),coalesce(l->>'status_text',''),p_input->>'source_file_name');
+   n_new:=n_new+1;
+  elsif (cur.order_id,cur.ordered_on,cur.product_code,cur.product_name,cur.quantity,cur.sale_amount,cur.refund_amount,cur.canceled,cur.status_text)
+   is distinct from (l->>'order_id',(l->>'ordered_on')::date,coalesce(l->>'product_code',''),coalesce(l->>'product_name',''),(l->>'quantity')::integer,
+    (l->>'sale_amount')::bigint,coalesce((l->>'refund_amount')::bigint,0),coalesce((l->>'canceled')::boolean,false),coalesce(l->>'status_text','')) then
+   update erp.kr_b2c_ext_lines set order_id=l->>'order_id',ordered_on=(l->>'ordered_on')::date,product_code=coalesce(l->>'product_code',''),product_name=coalesce(l->>'product_name',''),
+    quantity=(l->>'quantity')::integer,sale_amount=(l->>'sale_amount')::bigint,refund_amount=coalesce((l->>'refund_amount')::bigint,0),canceled=coalesce((l->>'canceled')::boolean,false),
+    status_text=coalesce(l->>'status_text',''),source_file_name=p_input->>'source_file_name',updated_at=now() where seller_code=s and line_id=cur.line_id;
+   n_changed:=n_changed+1;
+  else n_same:=n_same+1; end if;
+ end loop;
+ return jsonb_build_object('new',n_new,'changed',n_changed,'same',n_same);
+end; $$;
+
 -- 관리 실적(주문일 기준) 조회. 취소 행 = CS에 '취소'가 들어간 행(배송전 전체·부분 취소). 환불은 환불액 합으로 따로 준다.
 create or replace function public.get_kr_b2c_sales(p_start date,p_end date)
 returns jsonb language plpgsql stable security definer set search_path='' as $$
@@ -318,6 +381,12 @@ begin
   from erp.kr_b2c_naver_lines n where n.ordered_on between p_start and p_end
    and not exists(select 1 from erp.kr_b2c_order_lines x where x.order_number=n.order_id)
    and not exists(select 1 from erp.kr_b2c_order_lines x where x.order_detail_number=n.product_order_id)
+  union all
+  -- 판매처 자료 보완(무신사 MFS 등): 이지어드민에 같은 주문 상세번호가 없을 때만.
+  -- 주문번호로는 거르지 않는다: 한 주문에서 일부 상품만 MFS로 나가고 나머지는 이지어드민에 들어온 주문이 있다(2026-06~11 106행).
+  select e.seller_code,e.ordered_on,e.order_id,e.sale_amount,e.refund_amount,e.quantity,e.product_code,e.product_name,e.canceled
+  from erp.kr_b2c_ext_lines e where e.ordered_on between p_start and p_end
+   and not exists(select 1 from erp.kr_b2c_order_lines x where x.order_detail_number=e.line_id)
  ), orders as (
   select seller_code,ordered_on,order_number,
    coalesce(sum(sale_amount) filter(where not canceled),0) rev,
@@ -363,7 +432,7 @@ begin
 end $$;
 
 revoke all on function erp.kr_b2c_line_record(erp.kr_b2c_order_lines) from public, anon, authenticated;
-revoke all on function public.kr_b2c_ingest(text,jsonb), public.kr_b2c_ingest_naver(text,jsonb), public.get_kr_b2c_sales(date,date) from public, anon, authenticated;
-grant execute on function public.kr_b2c_ingest(text,jsonb), public.kr_b2c_ingest_naver(text,jsonb) to anon;
+revoke all on function public.kr_b2c_ingest(text,jsonb), public.kr_b2c_ingest_naver(text,jsonb), public.kr_b2c_ingest_ext(text,jsonb), public.get_kr_b2c_sales(date,date) from public, anon, authenticated;
+grant execute on function public.kr_b2c_ingest(text,jsonb), public.kr_b2c_ingest_naver(text,jsonb), public.kr_b2c_ingest_ext(text,jsonb) to anon;
 grant execute on function public.get_kr_b2c_sales(date,date) to authenticated;
 commit;

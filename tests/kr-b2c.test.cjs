@@ -173,6 +173,58 @@ test('네이버 정산 보완: 이지어드민에 없는 스마트스토어 주�
  }finally{await d.close();}
 });
 
+test('무신사 MFS 보완: 내보낸 엑셀을 읽어 이지어드민에 없는 주문만 EXT_MUSINSA_MFS로 집계',async()=>{
+ const X=require('../tools/kr-b2c-ext-import.cjs');
+ const cell=v=>`<Cell><Data ss:Type="String"><![CDATA[${v}]]></Data></Cell>`;
+ const row=a=>'<Row>'+a.map(cell).join('')+'</Row>\n';
+ const head=['주문일시','주문번호','주문일련번호','주문상태','클레임상태','상품번호','상품명','주문자','수량','판매가','물류 유형'];
+ const xml='﻿<?xml version="1.0"?><Workbook><Worksheet><Table>'+row(head)+
+  row(['2026.06.01 23:10','202606012310000001','400000001','구매확정','','111','튤 글로스 & 틴트','홍길동','2','18,000','MFS'])+
+  row(['2026.06.01 10:00','202606011000000002','400000002','결제완료','환불완료','222','참 틴트','김철수','1','16000','MFS'])+
+  row(['2026.06.02 09:00','202606020900000003','400000003','배송완료','환불완료','111','튤 글로스','이영희','1','18000','MFS'])+
+  '<Row><Cell ss:Index="2"><Data ss:Type="String">202606020900000004</Data></Cell></Row>'+
+  row(['2026.06.02 12:00','202606021200000005','400000005','구매확정','','333','브로우','박민수','1','12000','MFS'])+
+  '</Table></Worksheet></Workbook>';
+ const rows=X.parseSpreadsheetMl(xml);
+ assert.equal(rows.length,5);assert.equal(rows[0]['상품명'],'튤 글로스 & 틴트');assert.equal(rows[3]['주문번호'],'202606020900000004');
+ const bad=X.buildMusinsaMfs(rows);assert.equal(bad.errors.length,1,'번호 없는 행은 오류');
+ const {lines,errors}=X.buildMusinsaMfs(rows.filter((r,i)=>i!==3));
+ assert.deepEqual(errors,[]);
+ assert.deepEqual(lines.map(l=>[l.line_id,l.ordered_on,l.sale_amount,l.refund_amount,l.canceled,l.quantity,l.product_code]),[
+  ['400000001','2026-06-01',36000,0,false,2,'M:111'],['400000002','2026-06-01',16000,0,true,1,'M:222'],
+  ['400000003','2026-06-02',18000,18000,false,1,'M:111'],['400000005','2026-06-02',12000,0,false,1,'M:333']],'출고 전 환불=취소, 출고 뒤 환불=환불');
+ assert.ok(!JSON.stringify(lines).includes('홍길동'),'주문자 이름은 넣지 않음');
+ assert.equal(X.mergeLines([...lines,{...lines[0],sale_amount:1}]).find(l=>l.line_id==='400000001').sale_amount,1,'같은 일련번호는 뒤 값');
+ assert.throws(()=>X.parseArgs(['naver','a.xls']),/사용/);
+ const d=await db();
+ try{
+  await d.query('insert into erp.b2c_sync_keys(key_hash) values($1)',[hash]);
+  await d.exec('set role anon');
+  const ing=x=>d.query('select public.kr_b2c_ingest_ext($1,$2::jsonb) r',[KEY,JSON.stringify(x)]).then(r=>r.rows[0].r);
+  await assert.rejects(()=>d.query('select public.kr_b2c_ingest_ext($1,$2::jsonb)',['x'.repeat(48),JSON.stringify({seller_code:'EXT_MUSINSA_MFS',source_file_name:'m.xls',lines})]),/열쇠/);
+  await assert.rejects(()=>ing({seller_code:'10052',source_file_name:'m.xls',lines}),/입력/,'EXT_ 판매처만');
+  await assert.rejects(()=>ing({seller_code:'EXT_NAVER_SS',source_file_name:'m.xls',lines}),/입력/,'네이버는 따로');
+  assert.deepEqual(await ing({seller_code:'EXT_MUSINSA_MFS',source_file_name:'m.xls',lines}),{new:4,changed:0,same:0});
+  assert.deepEqual(await ing({seller_code:'EXT_MUSINSA_MFS',source_file_name:'m.xls',lines:[{...lines[0],canceled:true},lines[1]]}),{new:0,changed:1,same:1});
+  await ing({seller_code:'EXT_MUSINSA_MFS',source_file_name:'m.xls',lines:[lines[0]]});
+  await assert.rejects(()=>ing({seller_code:'EXT_MUSINSA_MFS',source_file_name:'m.xls',lines:[{...lines[0],canceled:'yes'}]}),/판매처 행/);
+  // 마지막 상세는 이지어드민 무신사에도 있음(주문일련번호) → 보완 행은 안 씀.
+  // 첫 주문은 다른 상품만 이지어드민에 있음(주문번호만 같음, 혼합 출고) → 보완 행은 그대로 씀.
+  await d.query('select public.kr_b2c_ingest($1,$2::jsonb)',[KEY,JSON.stringify(input([
+   line({manage_no:'8',product_manage_no:'81',seller_code:'10052',seller_name:'무신사',order_number:'202606021200000005',order_detail_number:'400000005',ordered_on:'2026-06-02',collected_on:'2026-06-02',sale_amount:12000}),
+   line({manage_no:'7',product_manage_no:'71',seller_code:'10052',seller_name:'무신사',order_number:'202606012310000001',order_detail_number:'400000009',ordered_on:'2026-06-01',collected_on:'2026-06-01',sale_amount:5000}),
+  ],'8',{coverage_start_on:'2026-06-01',coverage_end_on:'2026-06-30'}))]);
+  await d.exec('reset role');
+  await d.query("select set_config('request.jwt.claim.sub',$1,false),set_config('request.jwt.claims',$2,false)",['00000000-0000-0000-0000-000000000001',JSON.stringify({email:'member@entropymakeup.com'})]);
+  await d.exec('set role authenticated');
+  const r=(await d.query("select public.get_kr_b2c_sales('2026-06-01','2026-06-30') r")).rows[0].r;
+  const ext=r.daily.filter(x=>x.s==='EXT_MUSINSA_MFS').map(x=>[x.d,Number(x.rev),Number(x.refund),x.orders,x.canceled,Number(x.units)]);
+  assert.deepEqual(ext,[['2026-06-01',36000,0,1,1,2],['2026-06-02',18000,18000,1,0,1]]);
+  assert.equal(r.daily.filter(x=>x.s==='10052').reduce((a,x)=>a+Number(x.rev),0),17000,'이지어드민 행은 그대로');
+  assert.deepEqual(r.products.filter(p=>p.s==='EXT_MUSINSA_MFS').map(p=>p.code).sort(),['M:111']);
+ }finally{await d.close();}
+});
+
 test('model: default range, coverage warning, escaping',()=>{
  assert.deepEqual(M.defaultRange([{start:'2026-11-01',end:'2026-11-30'}]),{start:'2026-11-01',end:'2026-11-30'},'적재 시작일보다 앞으로 가지 않음');
  assert.deepEqual(M.defaultRange([{start:'2025-01-01',end:'2025-06-30'},{start:'2025-07-01',end:'2026-11-30'}]),{start:'2025-12-01',end:'2026-11-30'});
