@@ -16,7 +16,7 @@ function customerFor(customers,bizNo,item){
 }
 function buildImport({invoices=[],confirmations=[],customers=[],existing={},existingInvoices=[],supplierBizNo,now}){
   const haveInv=new Set([...(existing.approvalNumbers||[]),...existingInvoices.map(i=>i.approval_number)]),haveDoc=new Set(existing.docNumbers||[]);
-  const report={added:{invoices:0,confirmations:0},byCustomer:{},skippedNotCustomer:0,skippedExisting:0,invalid:[],ambiguous:[],linkedConfirmations:0};
+  const report={added:{invoices:0,confirmations:0},byCustomer:{},skippedNotCustomer:0,skippedExisting:0,invalid:[],ambiguous:[],linkedConfirmations:0,skippedCanceled:0};
   const invOps=[],pcOps=[],known=[...existingInvoices];
   for(const r of invoices){
     if(r.type!=='매출')continue;
@@ -35,6 +35,9 @@ function buildImport({invoices=[],confirmations=[],customers=[],existing={},exis
     report.added.invoices++;report.byCustomer[found.customer.code]=(report.byCustomer[found.customer.code]||0)+1;
   }
   for(const p of confirmations){
+    if(String(p.status||'').includes('취소')){report.skippedCanceled++;continue;}
+    const currency=String(p.currency||'KRW').toUpperCase();
+    if(currency!=='KRW'){report.invalid.push({id:p.number,reason:`원화 아님(${currency})`});continue;}
     if(haveDoc.has(p.number)){report.skippedExisting++;continue;}
     const bizNo=digits(p.buyerRegNo),amountNum=Number(p.amount);
     const matches=customers.filter(c=>digits(c.biz)&&digits(c.biz)===bizNo);
