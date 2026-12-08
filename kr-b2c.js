@@ -1,6 +1,6 @@
 (function(root,factory){const api=factory(root);if(typeof module==='object'&&module.exports)module.exports=api;else root.KrB2cPage=api;})(typeof globalThis!=='undefined'?globalThis:this,function(root){
 'use strict';
-// 국내 B2C 관리 실적 탭. 자료: get_kr_b2c_sales(시작,끝) RPC(이지어드민 상품행 + 쿠팡 로켓그로스 ERP 일별), 계산: kr-b2c-model.js.
+// 국내 B2C 관리 실적 탭. 자료: get_kr_b2c_sales(시작,끝) RPC(이지어드민 상품행 + 쿠팡 로켓그로스 ERP 일별 + 네이버 정산·무신사 MFS 보완), 계산: kr-b2c-model.js.
 // 결산 매출(출고일·정산 기준)이 아니라 주문일 기준 관리 실적이다. 화면 상단에 기준과 적재 기간을 항상 보여 준다.
 const M=root.KrB2cModel||(typeof require==='function'?require('./kr-b2c-model.js'):null);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -27,13 +27,13 @@ function renderMonthly(s,col){
 function renderProducts(s){
  if(!s.products.length)return '';
  const rows=s.products.map((p,i)=>`<tr><td>${i+1}</td><td>${esc(p.code)}</td><td>${esc(p.name||'')}</td><td>${esc(p.sellers.join(', '))}</td><td class="num">${M.won(p.rev)}</td><td class="num">${M.int(p.units)}</td><td class="num">${M.int(p.orders)}</td></tr>`).join('');
- return `<div class="card"><div class="card-hd"><h3>상품 상위 20</h3><span style="font-size:10px;color:var(--text3)">이지어드민 상품코드 기준 · 취소 제외 · 합계 판매처만 · 쿠팡 로켓그로스(ERP) 제외</span></div><div class="tw"><table class="monthly-table"><thead><tr><th>#</th><th>상품코드</th><th>상품명</th><th>판매처</th><th>매출</th><th>수량</th><th>주문</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+ return `<div class="card"><div class="card-hd"><h3>상품 상위 20</h3><span style="font-size:10px;color:var(--text3)">이지어드민 상품코드 기준 · 취소 제외 · 합계 판매처만 · 쿠팡 로켓그로스(ERP) 제외 · 네이버 정산 보완분은 'N:네이버 상품번호', 무신사 보완분은 'M:무신사 상품번호'</span></div><div class="tw"><table class="monthly-table"><thead><tr><th>#</th><th>상품코드</th><th>상품명</th><th>판매처</th><th>매출</th><th>수량</th><th>주문</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
 }
 function render(data,scope,grain){
  const s=M.summarize(data,scope,grain),col=colors(data);
  const cov=s.coverageEnd?`${esc(s.coverageStart)} ~ ${esc(s.coverageEnd)}`:'없음';
  const warn=s.covered?'':`<div class="card" style="padding:8px 13px;color:var(--amber,#b45309);font-size:11px">조회 기간 일부가 적재 기간(${cov}) 밖이에요. 그 날짜의 주문은 빠져 있어요.</div>`;
- const note=`<p style="font-size:10px;color:var(--text3);margin:0 0 10px">이지어드민 주문 상품행의 <b>주문일 기준 관리 실적</b>이에요(결산 매출 아님). 적재 기간(이지어드민 발주일): ${cov}${data.loaded_at?` · 마지막 반영 ${esc(String(data.loaded_at).slice(0,16).replace('T',' '))}`:''}. 금액은 VAT 포함, 배송비 제외. 합계는 유형 A·B 판매처만. 쿠팡 로켓그로스(2025-04~2026-08)는 이지어드민에 주문이 없어 ERP 쿠팡 일별 매출에서 이지어드민 쿠팡(판매자배송)을 뺀 값이에요.</p>`;
+ const note=`<p style="font-size:10px;color:var(--text3);margin:0 0 10px">이지어드민 주문 상품행의 <b>주문일 기준 관리 실적</b>이에요(결산 매출 아님). 적재 기간(이지어드민 발주일): ${cov}${data.loaded_at?` · 마지막 반영 ${esc(String(data.loaded_at).slice(0,16).replace('T',' '))}`:''}. 금액은 VAT 포함, 배송비 제외. 합계는 유형 A·B 판매처만. 쿠팡 로켓그로스(2025-04~2026-08)는 이지어드민에 주문이 없어 ERP 쿠팡 일별 매출에서 이지어드민 쿠팡(판매자배송)을 뺀 값이에요. 스마트스토어(네이버 정산 보완)는 이지어드민에 없는 엔트로피 스마트스토어 주문을 네이버 정산대상금액으로 채운 거예요. 무신사 MFS는 무신사 창고에서 바로 나가 이지어드민에 없는 주문을, 무신사_모란디파크(파트너센터 보완)는 2026-09-19부터 이지어드민에 없는 모란디파크 무신사 주문을 파트너센터 주문내역(판매가×수량)으로 채운 거예요.</p>`;
  return {html:note+warn+renderCards(s,col)+`<div class="card"><div class="card-hd"><h3>매출 추이 (${grain==='week'?'주':grain==='day'?'일':'월'})</h3></div><div style="padding:10px;height:240px"><canvas id="kb-chart"></canvas></div></div>`+renderMonthly(s,col)+renderProducts(s),summary:s,colors:col};
 }
 
