@@ -16,7 +16,7 @@ function main(){
   const result=buildImport({invoices,confirmations,customers:readJson(customersArg),existing:{approvalNumbers:existing.approvalNumbers||[],docNumbers:existing.docNumbers||[]},existingInvoices:existing.invoices||[],supplierBizNo:supplier,now:new Date().toISOString()});
   fs.writeFileSync(out,JSON.stringify(result,null,1));
   const r=result.report;
-  console.log(`새 계산서 ${r.added.invoices}건 · 새 구매확인서 ${r.added.confirmations}건(계산서 연결 ${r.linkedConfirmations}) · 이미 있음 ${r.skippedExisting} · 해외영업 거래처 아님 ${r.skippedNotCustomer} · 연결 보류 ${r.ambiguous.length} · 오류 ${r.invalid.length}`);
+  console.log(`새 계산서 ${r.added.invoices}건 · 새 구매확인서 ${r.added.confirmations}건(계산서 연결 ${r.linkedConfirmations}) · 이미 있음 ${r.skippedExisting} · 해외영업 거래처 아님 ${r.skippedNotCustomer} · 취소 제외 ${r.skippedCanceled} · 연결 보류 ${r.ambiguous.length} · 오류 ${r.invalid.length}`);
   console.log(JSON.stringify(r,null,1));
 }
 try{main();}catch(e){console.error('입력 파일을 확인해야 합니다: '+e.message);process.exit(1);}

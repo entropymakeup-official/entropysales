@@ -90,3 +90,18 @@ test('STC/STCR 공유 사업자번호 구매확인서는 금액이 유일하게 
  const r4=buildImport({...base,confirmations:[pc]});
  assert.equal(r4.operations.length,0);assert.equal(r4.report.ambiguous.length,1);
 });
+test('취소통보 구매확인서는 넣지 않고, 같은 번호의 살아 있는 건을 막지 않는다', ()=>{
+ const pc={number:'PKT-C',date:'2026-01-20',buyerRegNo:'1000000001',amount:1000,qty:'10 EA',invoice:'',currency:'KRW'};
+ const r=buildImport({...base,confirmations:[{...pc,status:'취소통보'},{...pc,status:'수신'}]});
+ assert.equal(r.operations.length,1);assert.equal(r.report.skippedCanceled,1);
+ const r2=buildImport({...base,confirmations:[{...pc,number:'PKT-D',status:'취소통보'}]});
+ assert.equal(r2.operations.length,0);assert.equal(r2.report.skippedCanceled,1);assert.equal(r2.report.added.confirmations,0);
+});
+test('원화가 아닌 구매확인서는 amount_krw로 넣지 않고 오류로 보고한다', ()=>{
+ const pc={number:'PKT-U',date:'2025-10-01',buyerRegNo:'1000000001',amount:2304,qty:'390 EA',invoice:'',status:'수신',currency:'USD'};
+ const r=buildImport({...base,confirmations:[pc]});
+ assert.equal(r.operations.length,0);assert.deepEqual(r.report.invalid,[{id:'PKT-U',reason:'원화 아님(USD)'}]);
+ // 통화 칸이 없으면 기존처럼 원화로 본다
+ const r2=buildImport({...base,confirmations:[{...pc,number:'PKT-K',currency:undefined}]});
+ assert.equal(r2.operations.length,1);
+});
