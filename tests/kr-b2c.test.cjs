@@ -258,3 +258,49 @@ test('import CLI: refuses files with bad rows or rows outside the range, dry-run
   assert.throws(()=>I.parseArgs(['a.xls','--basis','collected']),/사용/);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('카카오 선물하기 보완: 거래내역서(일별·월합계 두 양식)를 판매가 기준 EXT_KAKAO_GIFT 행으로 읽음',async()=>{
+ const X=require('../tools/kr-b2c-ext-import.cjs');
+ const K=X.SOURCES['kakao-gift'];
+ assert.equal(K.seller,'EXT_KAKAO_GIFT');
+ // 일별 양식: 제목의 연월 + 'N일' 칸마다 수량·매출
+ const daily=[
+  ['엔트로피메이크업 카카오 선물하기 2026년 11월 정산(거래) 내역서','',''],
+  ['카카오\r\n상품코드','상품명','매입가','합계','','일평균','','1일','','2일','','30일',''],
+  ['','','','수량','매출','수량','매출','수량','매출','수량','매출','수량','매출'],
+  [11157876,'참 틴트','342144',3,52200,0,1740,2,36000,'','',1,16200],
+  [11899959,'피네셔','11520',1,16000,0,533,'','',1,16000,'',''],
+  ['','','매출합계',4,68200,0,0,2,36000,1,16000,1,16200],
+ ];
+ const r=K.build(daily);
+ assert.deepEqual(r.errors,[]);
+ assert.deepEqual(r.lines.map(l=>[l.line_id,l.order_id,l.ordered_on,l.product_code,l.quantity,l.sale_amount,l.canceled]),[
+  ['KG-20261101-11157876','KG-202611','2026-11-01','K:11157876',2,36000,false],
+  ['KG-20261130-11157876','KG-202611','2026-11-30','K:11157876',1,16200,false],
+  ['KG-20261102-11899959','KG-202611','2026-11-02','K:11899959',1,16000,false]]);
+ const bad=daily.map(x=>[...x]);bad[3][4]=99999;
+ assert.match(K.build(bad).errors.join(),/합계/,'일별 합이 합계와 다르면 막음');
+ // 월합계 양식(거래명세표): DATE 아래 날짜(엑셀 일련번호), REF·출고 수량·매출액, TOTAL
+ const monthly=[
+  ['','DATE','거래명세표'],['',46326,''],
+  ['','BRAND','REF','ITEM\r\n(KR)','출고 수량','공급가','부가세','매출액','매입가'],
+  ['','엔트로피 메이크업',11157876,'참 틴트',36,424145,42415,648000,466560],
+  ['','엔트로피 메이크업',13512961,'스무디 듀오',3,43200,4320,66000,47520],
+  ['','TOTAL','','',39,'-',46735,714000,514080],
+  ['','비고','수수료','','','','','',''],
+ ];
+ const m=K.build(monthly);
+ assert.deepEqual(m.errors,[]);
+ assert.deepEqual(m.lines.map(l=>[l.line_id,l.ordered_on,l.quantity,l.sale_amount]),[['KG-20261031-11157876','2026-10-31',36,648000],['KG-20261031-13512961','2026-10-31',3,66000]]);
+ const bad2=monthly.map(x=>[...x]);bad2[5][7]=1;
+ assert.match(K.build(bad2).errors.join(),/TOTAL/);
+ assert.match(K.build([['무엇','']]).errors.join(),/양식/);
+ assert.equal(X.parseArgs(['kakao-gift','a.xlsx']).source,'kakao-gift');
+ const d=await db();
+ try{
+  await d.query('insert into erp.b2c_sync_keys(key_hash) values($1)',[hash]);
+  await d.exec('set role anon');
+  const ing=x=>d.query('select public.kr_b2c_ingest_ext($1,$2::jsonb) r',[KEY,JSON.stringify(x)]).then(q=>q.rows[0].r);
+  assert.deepEqual(await ing({seller_code:'EXT_KAKAO_GIFT',source_file_name:'k.xlsx',lines:[...r.lines,...m.lines]}),{new:5,changed:0,same:0});
+ }finally{await d.close();}
+});
