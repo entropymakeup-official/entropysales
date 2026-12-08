@@ -124,14 +124,16 @@ test('이력과 슬랙 대기열은 트리거가 남긴다',async()=>{
  }finally{await db.close();}
 });
 
-test('첨부 행: 요청자·담당자만 보고, 발급본은 담당자만 올리며, 마지막 발급본은 완료 중에 못 지운다',async()=>{
+test('첨부 행: 회사 계정 전원이 보고, 회사 밖은 못 보며, 발급본은 담당자만 올리며, 마지막 발급본은 완료 중에 못 지운다',async()=>{
  const {db,login,create,file,setStatus}=await setup();
  try{
   await login(1);const r=await create();
   await file(r.id,1,'request');
   await assert.rejects(()=>file(r.id,2,'result'),/SUPPORT_HANDLER_ONLY/);
-  await login(4);
+  await login(2);
   assert.equal((await db.query('select * from support_request_files')).rows.length,0);
+  await login(4);
+  assert.equal((await db.query('select * from support_request_files')).rows.length,1);
   await assert.rejects(()=>file(r.id,3,'request'),/SUPPORT_FORBIDDEN|row-level security/);
   await login(3);
   assert.equal((await db.query('select * from support_request_files')).rows.length,1);
@@ -147,7 +149,7 @@ test('첨부 행: 요청자·담당자만 보고, 발급본은 담당자만 올�
  }finally{await db.close();}
 });
 
-test('첨부 버킷: 요청자·담당자만 읽고, 열린 요청 경로에만 올리고, 수정은 막는다',async()=>{
+test('첨부 버킷: 회사 계정 전원이 읽고, 열린 요청 경로에만 올리고, 수정은 막는다',async()=>{
  const {db,login,create,file}=await setup({storage:true});
  try{
   await login(1);const r=await create();
@@ -155,8 +157,11 @@ test('첨부 버킷: 요청자·담당자만 읽고, 열린 요청 경로에만 
   await db.query(`insert into storage.objects(bucket_id,name,owner_id) values ('support-docs',$1,$2)`,[name,id(1)]);
   await file(r.id,1,'request');
   await assert.rejects(()=>db.query(`insert into storage.objects(bucket_id,name,owner_id) values ('support-docs','bad-path',$1)`,[id(1)]),/row-level security/);
-  await login(4);
+  await login(2);
   assert.equal((await db.query(`select * from storage.objects where bucket_id='support-docs'`)).rows.length,0);
+  await login(4);
+  assert.equal((await db.query(`select * from storage.objects where bucket_id='support-docs'`)).rows.length,1);
+  assert.equal((await db.query(`delete from storage.objects where bucket_id='support-docs' returning id`)).rows.length,0);
   await assert.rejects(()=>db.query(`insert into storage.objects(bucket_id,name,owner_id) values ('support-docs',$1,$2)`,[`${r.id}/${fid(2)}-b.pdf`,id(4)]),/row-level security/);
   await login(3);
   assert.equal((await db.query(`select * from storage.objects where bucket_id='support-docs'`)).rows.length,1);
@@ -268,16 +273,18 @@ test('만들기 함수: 요청과 상세를 한 번에, 상세가 틀리면 둘 
  }finally{await db.close();}
 });
 
-test('상세: 요청자·담당자만 읽고, 요청자는 요청 상태에서만 고치며, 이력엔 값이 없다',async()=>{
+test('상세: 회사 계정 전원이 읽고 다른 직원은 못 고치며, 요청자는 요청 상태에서만 고치며, 이력엔 값이 없다',async()=>{
  const {db,login,setStatus}=await setup();
  try{
   await login(1);
   const req={type_code:'payment',title_text:'용역비 지급',counterparty_text:'데모업체',flex_url:'https://flex.team/w/2',summary_text:''};
   const r=(await db.query(`select * from support_create_request($1::jsonb,$2::jsonb)`,[JSON.stringify(req),JSON.stringify({total_amount:1100000})])).rows[0];
   await db.query(`update support_request_details set details='{"total_amount":2200000}' where request_id=$1`,[r.id]);
-  await login(4);
+  await login(2);
   assert.equal((await db.query(`select * from support_request_details`)).rows.length,0);
-  await db.query(`update support_request_details set details='{}' where request_id=$1`,[r.id]); // RLS로 0행
+  await login(4);
+  assert.equal((await db.query(`select details from support_request_details where request_id=$1`,[r.id])).rows[0].details.total_amount,2200000);
+  assert.equal((await db.query(`update support_request_details set details='{}' where request_id=$1 returning *`,[r.id])).rows.length,0); // 읽기만
   await login(3);
   assert.equal((await db.query(`select details from support_request_details where request_id=$1`,[r.id])).rows[0].details.total_amount,2200000);
   await setStatus(r.id,'in_progress');
