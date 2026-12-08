@@ -185,8 +185,9 @@ async function run({dir=defaultDir(),fetch=globalThis.fetch,nowMs=Date.now(),dry
  fs.mkdirSync(dir,{recursive:true});
  const release=takeLock(dir);
  if(!release){out('다른 실행이 아직 진행 중이에요.');return {status:'locked',results:[]};}
- const log=logger(dir,nowMs),results=[];
+ let log=()=>{};const results=[];
  try{
+  log=logger(dir,nowMs);
   const D=deps||realDeps({fetch,nowMs});
   const key=D.secrets.SYNC_KEY;
   if(!dryRun&&!key)throw new Error('DB 전용 열쇠가 저장돼 있지 않아요');
@@ -225,9 +226,9 @@ async function run({dir=defaultDir(),fetch=globalThis.fetch,nowMs=Date.now(),dry
     if(!dryRun){try{await rpc('kr_b2c_sync_report',{p_source:j.source,p_account:j.account,p_status:'error',p_start:null,p_end:null,p_message:msg});}catch(e2){log('실패 기록 실패: '+e2.message);}}
    }
   }
-  const bad=results.some(r=>r.status==='error');if(bad)process.exitCode=1;
+  const bad=results.some(r=>r.status==='error');
   return {status:bad?'error':'ok',results};
- }catch(e){const msg=String(e&&e.message||e).slice(0,300);log('실패: '+msg);out('실패: '+msg);process.exitCode=1;return {status:'error',error:msg,results};}
+ }catch(e){const msg=String(e&&e.message||e).slice(0,300);log('실패: '+msg);out('실패: '+msg);return {status:'error',error:msg,results};}
  finally{release();}
 }
 
@@ -261,7 +262,7 @@ if(require.main===module){
  let a;try{a=parseArgs(process.argv.slice(2));}catch(e){console.error(e.message);process.exit(2);}
  const go=a.mode==='status'?status().then(l=>{console.log(l.length?l.join('\n'):'모든 출처 정상');})
   :a.mode==='report'?report(a).then(()=>console.log('기록했어요'))
-  :run(a);
+  :run(a).then(r=>{if(r.status==='error')process.exitCode=1;});
  go.catch(e=>{console.error('실패: '+e.message);process.exitCode=1;});
 }
 module.exports={readCredential,dpapiBlob,cafe24TokenStore,naverClient,cafe24Client,defaultDir,accounts,collect,run,report,status,parseArgs};

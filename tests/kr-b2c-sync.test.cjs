@@ -172,7 +172,7 @@ test('run: 한 출처 실패는 기록하고 나머지는 계속, 묶음은 500�
   cafe24:acc=>acc==='mall-a'?{orders:async()=>{throw new Error('카페24 재연결 필요(mall-a): HTTP 400');}}
    :{orders:async()=>[{order_id:'Y',items:Array.from({length:1201},(_,i)=>({order_item_code:'Y-'+i,quantity:1}))}]}});
  const out=[];const r=await K.run({dir,fetch:db.fetch,nowMs:Date.parse('2026-12-08T08:00:00+09:00'),out:l=>out.push(l),deps,sources:['CAFE24_ITEM']});
- assert.equal(r.status,'error');process.exitCode=0;// run이 종료 코드를 1로 두므로 시험 프로세스에서는 되돌린다
+ assert.equal(r.status,'error');
  const rep=db.calls.filter(c=>c.fn==='kr_b2c_sync_report').map(c=>[c.args.p_account,c.args.p_status,c.args.p_message]);
  assert.deepEqual(rep.map(r=>[r[0],r[1]]),[['mall-a','error'],['mall-b','ok']]);
  assert.match(rep[0][2],/^카페24 재연결 필요\(mall-a\)/);assert.match(rep[1][2],/^품목 1201행 · 새 1201/);
@@ -204,4 +204,48 @@ test('accounts·parseArgs·report·status',async()=>{
  assert.deepEqual(db.calls.at(-1).args,{p_key:'k'.repeat(48),p_source:'EZADMIN',p_account:'ezadmin',p_status:'ok',p_start:'2026-10-25',p_end:'2026-12-07',p_message:'2,973행'});
  const lines=await K.status({fetch:db.fetch,deps:baseDeps()});
  assert.deepEqual(lines,['실패 CAFE24_ITEM mall-a 2026-12-08T08:00:03+09:00 카페24 재연결 필요(mall-a): HTTP 400 (마지막 성공 끝 2026-12-07)']);
+});
+
+test('run: 새 잠금 파일이 있으면 locked, DB·API 호출 없음',async()=>{
+ const dir=tmp(),db=fakeDb();fs.writeFileSync(path.join(dir,'sync.lock'),'1');
+ let made=0;const deps=baseDeps({naver:()=>{made++;throw new Error('호출되면 안 됨');}});
+ const r=await K.run({dir,fetch:db.fetch,nowMs:Date.now(),out:()=>{},deps});
+ assert.equal(r.status,'locked');assert.equal(db.calls.length,0);assert.equal(made,0);
+ assert.ok(fs.existsSync(path.join(dir,'sync.lock')),'남의 잠금은 지우지 않음');
+});
+
+test('run: 1시간 넘은 잠금은 넘겨받고 진행, 끝나면 잠금 없음',async()=>{
+ const dir=tmp(),db=fakeDb(),lock=path.join(dir,'sync.lock');fs.writeFileSync(lock,'1');
+ const old=new Date(Date.now()-2*3600000);fs.utimesSync(lock,old,old);
+ const r=await K.run({dir,fetch:db.fetch,nowMs:Date.parse('2026-12-08T08:00:00+09:00'),out:()=>{},deps:baseDeps(),sources:['CAFE24_ITEM']});
+ assert.equal(r.status,'ok');assert.ok(db.calls.length>0);assert.ok(!fs.existsSync(lock));
+});
+
+test('run: 작업이 실패하거나 로그 준비가 실패해도 잠금은 풀린다, 종료 코드는 건드리지 않음',async()=>{
+ const before=process.exitCode;
+ const dir=tmp(),db=fakeDb(),lock=path.join(dir,'sync.lock');
+ const r=await K.run({dir,fetch:db.fetch,nowMs:Date.parse('2026-12-08T08:00:00+09:00'),out:()=>{},sources:['CAFE24_ITEM'],
+  deps:baseDeps({cafe24:()=>({orders:async()=>{throw new Error('boom');}})})});
+ assert.equal(r.status,'error');assert.ok(!fs.existsSync(lock));
+ const dir2=tmp();fs.mkdirSync(path.join(dir2,'logs'));fs.writeFileSync(path.join(dir2,'logs','x'),'');
+ fs.rmSync(path.join(dir2,'logs'),{recursive:true});fs.writeFileSync(path.join(dir2,'logs'),'파일이라 폴더를 못 만듦');
+ const r2=await K.run({dir:dir2,fetch:db.fetch,nowMs:Date.now(),out:()=>{},deps:baseDeps()});
+ assert.equal(r2.status,'error');assert.ok(!fs.existsSync(path.join(dir2,'sync.lock')),'로그 준비 실패에도 잠금 해제');
+ assert.equal(process.exitCode,before);
+});
+
+test('run FASSTO: 여러 구간에 같은 출고가 와도 상세 1번·출고 1행, 적재 실패면 상태 파일 안 씀',async()=>{
+ const dir=tmp(),db=fakeDb();let details=0,slices=0;
+ const mk=()=>baseDeps({fassto:()=>({deliveries:async(s,e,div)=>{if(div!=='1')return [];slices++;
+   return [{slipNo:'S1',ordNo:'O1',outDiv:'',wrkStat:'3',updTime:'2026-12-07 17:00:00',ordDt:'20261207'}];},
+  detail:async()=>{details++;return [{goods:[{cstGodCd:'P0',ordQty:2}]}];}})});
+ const range={start:'2026-11-01',end:'2026-12-07'};
+ const dry=await K.run({dir,fetch:db.fetch,nowMs:Date.parse('2026-12-08T08:00:00+09:00'),out:()=>{},dryRun:true,range,deps:mk(),sources:['FASSTO']});
+ assert.ok(slices>=3);assert.equal(details,1);assert.equal(dry.results[0].rows,2,'출고 1행 + 품목 1행');
+ const statePath=path.join(dir,'fassto-state.json');
+ assert.ok(!fs.existsSync(statePath),'미리보기는 상태 파일을 쓰지 않음');
+ const bad={calls:[],fetch:async(url,opt)=>{const fn=url.split('/rpc/')[1];if(fn==='kr_b2c_sync_ingest')return {ok:false,status:500,text:async()=>'err'};
+  return {ok:true,status:fn==='kr_b2c_sync_last'?200:204,text:async()=>fn==='kr_b2c_sync_last'?'[]':''};}};
+ const r=await K.run({dir,fetch:bad.fetch,nowMs:Date.parse('2026-12-08T08:00:00+09:00'),out:()=>{},range,deps:mk(),sources:['FASSTO']});
+ assert.equal(r.status,'error');assert.ok(!fs.existsSync(statePath),'적재 실패면 상태 파일 안 씀');
 });
