@@ -28,8 +28,19 @@
 - `erp.kr_b2c_sellers`. 처음 보는 판매처는 적재 때 유형 없이(미분류) 들어오고 '합계 제외'에 나온다.
 - 2026-09~11 원본에 나온 19곳은 판매처 분류표 초안(2026-12-03) 기준으로 유형을 넣었다. 2026년 1~8월 원본에서 처음 나온 27곳과 2025년 5~12월 원본에서 처음 나온 20곳은 2026-12-04 사용자 승인으로 지정했다(`sql/kr-b2c.sql`). 하이퍼케이프·올리티 D(사입·직매입), 사무실 N(비매출), 송오브스킨 X(해외)는 2026-12-04 사용자 지정. 성수팝업은 팝업 현장 매출 검토가 끝나지 않아 미분류로 둔다(이지어드민에는 0원 재고 출고만 있음). 수수료율·거래 조건은 이 공개 레포에 넣지 않는다.
 
+## 자동 수집 (2단계-1, 2026-12-08)
+설계: `docs/superpowers/specs/2026-12-08-kr-b2c-auto-collection-design.md`.
+- API 수집기 `tools/kr-b2c-sync.cjs`: 작업 스케줄러 `Entropy KR B2C Sync`가 매일 08:00에 스마트스토어(상품주문 상태·발송일·반품/취소 완료, 건별정산)·카페24(주문 품목)·파스토(출고·품목)를 받아 `erp.kr_b2c_source_rows`에 넣는다. 출처별 보기: `erp.kr_b2c_naver_product_orders`, `erp.kr_b2c_naver_settlements`, `erp.kr_b2c_cafe24_order_items`, `erp.kr_b2c_fassto_outbounds`, `erp.kr_b2c_fassto_outbound_items`.
+- 키는 이미 저장된 DPAPI 파일(`%LOCALAPPDATA%\BG-ERP\NaverCommerce`, `\Cafe24`)과 파스토 동기화 설정, DB 열쇠는 글로벌 B2C 설정을 같이 쓴다. 카페24 토큰은 실행할 때마다 갱신된다(2주 안에 한 번도 안 돌면 재연결 필요: 국내B2C_매출인식 `run-cafe24.ps1 install <몰>`).
+- 이지어드민: 브라우저 예약 작업(`tools/kr-b2c-ezadmin-routine.txt`)이 평일 09:00에 발주일 기준 최근 45일 파일을 받아 위 '자료 넣기'와 같은 적재기로 넣는다. 로그인이 풀려 있으면 DM만 보낸다.
+- 확인: `node tools/kr-b2c-sync.cjs --status`(실패한 출처만 보여 줌). 손으로 돌리기: `node tools/kr-b2c-sync.cjs --source CAFE24_ITEM`, 미리보기: `--dry-run --start 2026-11-01 --end 2026-11-30`(결과는 `%USERPROFILE%\.entropy-kr-b2c-sync\dry-run\`).
+- 실패 알림은 이지어드민 예약 작업이 API 수집 결과까지 묶어 이상윤 DM 한 통으로 보낸다.
+- 작업 스케줄러 등록(일반 PowerShell 창, `<저장소 폴더>`를 실제 경로로):
+  `schtasks /Create /F /TN "Entropy KR B2C Sync" /SC DAILY /ST 08:00 /IT /TR "C:\Windows\System32\conhost.exe --headless \"C:\Program Files\nodejs\node.exe\" \"<저장소 폴더>\tools\kr-b2c-sync.cjs\""`
+  놓친 실행 보충: 작업 스케줄러 → 속성 → 설정 → '예약된 시작 시간을 놓친 경우 가능한 대로 빨리 작업 시작' 체크.
+
 ## 아직 안 되는 것
-- 매일 자동 수집(이지어드민 로그인이 필요해 파일을 손으로 받아야 한다).
+- 이지어드민 자동 수집은 로그인이 유지될 때만 된다(풀리면 DM, 사람이 로그인).
 - 적재된 자료: 발주일 2025-04-01~2026-11-30. 4월 파일의 첫 주문은 2025-04-23이다(그 전 주문은 이지어드민에 없음).
 - 올리브영(셀아웃) 8행은 이지어드민 주문일이 2046-02로 잘못 들어가 있다(유형 D라 합계에는 안 들어감).
 - 출고 후 반품: 이지어드민 `환불액`이 2026-11 원본에서 모두 0이라 반품이 반영되지 않는다. 정산서 대사(2단계)에서 다룬다.
