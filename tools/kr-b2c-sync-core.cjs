@@ -49,7 +49,7 @@ function naverOrderRow(d){
  const po=d.productOrder||{},o=d.order||{},dl=d.delivery||{},rt=d.return||{},cc=d.cancel||{};
  const id=s(po.productOrderId);if(!id)throw new Error('상품주문번호가 없는 응답');
  // 취소·반품 완료일은 그 클레임이 완료(_DONE)일 때만 둔다. 거절(예: CANCEL_REJECT)된 클레임에도 날짜가 오는 경우가 있다(11월 대조).
- const claimOk=(obj,type,done)=>{const st=s(obj.claimStatus)||(po.claimType===type?s(po.claimStatus):null);return st==null||st===done;};
+ const claimOk=(obj,type,done)=>{const st=s(obj.claimStatus)||(po.claimType===type?s(po.claimStatus):null);return st==null||st.endsWith(done);};
  return {row_key:id,data:{product_order_id:id,order_id:s(o.orderId),product_order_status:s(po.productOrderStatus),claim_type:s(po.claimType),claim_status:s(po.claimStatus),
   product_id:s(po.productId),seller_product_code:s(po.sellerProductCode),option_code:s(po.optionCode),
   ordered_at:kstTs(o.orderDate),paid_at:kstTs(o.paymentDate),dispatched_at:kstTs(dl.sendDate),delivered_at:kstTs(dl.deliveredDate),decided_at:kstTs(po.decisionDate),
@@ -109,6 +109,13 @@ function window({last,today,backDays,endDay,first=FIRST_DAY,maxDays=90}){
  const cap=addDays(start,maxDays-1),end=endDay||today;
  return {start,end:cap<end?cap:end};
 }
+// 파스토·카페24용: 시작 = min(오늘−backDays, (last||first)−backDays)를 first보다 이르지 않게, 끝 = 오늘. 90일 상한은 window와 같다.
+function lookbackWindow({last,today,backDays,first=FIRST_DAY,maxDays=90}){
+ let start=addDays(last||first,-backDays);const floor=addDays(today,-backDays);if(floor<start)start=floor;
+ if(start<first)start=first;
+ const cap=addDays(start,maxDays-1);
+ return {start,end:cap<today?cap:today};
+}
 // 네이버 변경 목록은 한 번에 24시간까지: 날짜마다 0시~다음 0시, 마지막 날은 지금까지.
 function daySlices(start,endDay,nowMs){
  const nowIso=new Date(nowMs+KST).toISOString().slice(0,23)+'+09:00',out=[];
@@ -121,4 +128,4 @@ function daySlices(start,endDay,nowMs){
 }
 const chunk=(a,n)=>{const o=[];for(let i=0;i<a.length;i+=n)o.push(a.slice(i,i+n));return o;};
 
-module.exports={FIRST_DAY,FIELDS,kstDay,addDays,kstTs,day,naverOrderRow,naverSettleRows,cafe24Rows,fasstoOutRow,fasstoItemRows,window,daySlices,chunk};
+module.exports={FIRST_DAY,FIELDS,kstDay,addDays,kstTs,day,naverOrderRow,naverSettleRows,cafe24Rows,fasstoOutRow,fasstoItemRows,window,lookbackWindow,daySlices,chunk};

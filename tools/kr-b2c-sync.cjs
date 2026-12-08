@@ -13,12 +13,15 @@ const S=require('./b2c-sync.cjs');
 
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const PS=['-NoProfile','-NonInteractive','-Command'];
+const BAD_FORMAT='암호화 저장 파일 형식을 읽지 못했어요';
+// 복호화한 글자를 JSON으로 읽는다. 실패해도 내용 조각은 오류에 넣지 않는다.
+function parseSecret(text){try{return JSON.parse(text);}catch(_){throw new Error(BAD_FORMAT);}}
 
 // PSCredential(Export-Clixml) → {id, secret}. 경로는 환경변수로, 값은 표준출력으로만.
 function readCredential(file,exec=execFileSync){
  if(!file||!fs.existsSync(file))throw new Error('암호화 저장 파일이 없어요: '+(file?path.basename(file):'(없음)'));
  const ps="$ErrorActionPreference='Stop';$c=Import-Clixml -LiteralPath $env:KR_DPAPI_FILE;[Console]::Out.Write((@{id=$c.UserName;secret=$c.GetNetworkCredential().Password}|ConvertTo-Json -Compress))";
- return JSON.parse(exec('powershell.exe',[...PS,ps],{env:{...process.env,KR_DPAPI_FILE:file},encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','pipe']})||'{}');
+ return parseSecret(exec('powershell.exe',[...PS,ps],{env:{...process.env,KR_DPAPI_FILE:file},encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','pipe']})||'{}');
 }
 // 현재 Windows 사용자 DPAPI(엔트로피 없음, 파이썬 CryptProtectData와 같은 형식). 입력·출력은 base64로 표준입출력.
 function dpapiBlob(mode,buf,exec=execFileSync){
@@ -29,7 +32,7 @@ function dpapiBlob(mode,buf,exec=execFileSync){
 function cafe24TokenStore({dir,blob=dpapiBlob}){
  const p=mall=>path.join(dir,`${mall}.token.dpapi`);
  return {
-  load:mall=>JSON.parse(blob('unprotect',fs.readFileSync(p(mall))).toString('utf8')),
+  load:mall=>parseSecret(blob('unprotect',fs.readFileSync(p(mall))).toString('utf8')),
   save:(mall,tok)=>{const t=p(mall)+'.tmp';fs.writeFileSync(t,blob('protect',Buffer.from(JSON.stringify(tok),'utf8')));fs.renameSync(t,p(mall));},
  };
 }
@@ -86,9 +89,14 @@ function cafe24Client({mall,app,tokens,fetch,nowMs=()=>Date.now(),wait=sleep}){
    let r;
    try{r=JSON.parse(await S.http(fetch,base+'/oauth/token',{method:'POST',headers:{Authorization:'Basic '+Buffer.from(`${app.id}:${app.secret}`).toString('base64'),'Content-Type':'application/x-www-form-urlencoded'},
     body:new URLSearchParams({grant_type:'refresh_token',refresh_token:tok.refresh_token}).toString()}));}
-   catch(e){throw new Error(`카페24 재연결 필요(${mall}): ${e.message}`);}
+   catch(e){
+    // 400·401만 리프레시 토큰이 무효라는 뜻. 시간 초과·5xx·네트워크 오류는 다음 실행에서 다시 시도하면 된다.
+    if(e&&(e.status===400||e.status===401))throw new Error(`카페24 재연결 필요(${mall}): ${e.message}`);
+    throw new Error('카페24 토큰 갱신 일시 실패 — 다음 실행에서 다시 시도');
+   }
    if(!r.access_token||!r.refresh_token)throw new Error(`카페24 재연결 필요(${mall}): 토큰 응답이 비었어요`);
-   tokens.save(mall,r);tok=r; // 리프레시 토큰은 쓰면 바뀌므로 받자마자 저장
+   tok=r; // 리프레시 토큰은 쓰면 바뀌므로 받자마자 메모리에 두고 저장(한 번 재시도)
+   try{tokens.save(mall,r);}catch(_){try{tokens.save(mall,r);}catch(__){throw new Error('카페24 새 토큰 저장 실패 — 재연결 필요');}}
   }
   return tok.access_token;
  }
@@ -159,11 +167,11 @@ async function collect({source,account,client,lastOk,today,nowMs,range,dir}){
   return {start,end,batches:[{source,rows:C.naverSettleRows(el)}]};
  }
  if(source==='CAFE24_ITEM'){
-  const {start,end}=range||{start:C.addDays(today,-59)<C.FIRST_DAY?C.FIRST_DAY:C.addDays(today,-59),end:today};
+  const {start,end}=range||C.lookbackWindow({last:lastOk,today,backDays:59});
   return {start,end,batches:[{source,rows:C.cafe24Rows(await client.orders(start,end))}]};
  }
  if(source==='FASSTO'){
-  const {start,end}=range||{start:C.addDays(today,-14),end:today};
+  const {start,end}=range||C.lookbackWindow({last:lastOk,today,backDays:14});
   const statePath=path.join(dir,'fassto-state.json'),state=readJson(statePath,{slips:{}}),next={...state.slips},out=new Map(),items=[];
   for(let s=start;s<=end;s=C.addDays(s,14)){
    const e=C.addDays(s,13)<end?C.addDays(s,13):end;
@@ -237,24 +245,35 @@ async function report({source,status:st,start=null,end=null,message='',fetch=glo
  await S.rpc(D.b2cConfig,fetch,'kr_b2c_sync_report',{p_key:D.secrets.SYNC_KEY,p_source:source,p_account:source.toLowerCase(),p_status:st,p_start:start,p_end:end,p_message:message});
 }
 // 예약 작업 알림용: 최근 실행이 실패인 출처만 한 줄씩. 모두 정상이면 빈 배열.
-async function status({fetch=globalThis.fetch,deps=null}={}){
- const D=deps||realDeps({fetch,nowMs:Date.now()});
+// 실패 외에, EZADMIN이 아닌 출처가 30시간 넘게 실행되지 않았거나 기록이 전혀 없을 때도 알린다(수집기가 조용히 멈춘 경우).
+const STALE_MS=30*3600000;
+const kstMinute=v=>{const ms=Date.parse(v);return Number.isFinite(ms)?new Date(ms+9*3600000).toISOString().slice(0,16).replace('T',' ')+' KST':String(v);};
+async function status({fetch=globalThis.fetch,deps=null,nowMs=Date.now()}={}){
+ const D=deps||realDeps({fetch,nowMs});
  const last=await S.rpc(D.b2cConfig,fetch,'kr_b2c_sync_last',{p_key:D.secrets.SYNC_KEY})||[];
- return last.filter(x=>x.status!=='ok').map(x=>`실패 ${x.source} ${x.account} ${x.at} ${x.message} (마지막 성공 끝 ${x.last_ok_end||'없음'})`);
+ const lines=last.filter(x=>x.status!=='ok').map(x=>`실패 ${x.source} ${x.account} ${kstMinute(x.at)} ${x.message} (마지막 성공 끝 ${x.last_ok_end||'없음'})`);
+ const api=last.filter(x=>x.source!=='EZADMIN');
+ if(!api.length)lines.push('수집 기록 없음');
+ for(const x of api)if(!(nowMs-Date.parse(x.at)<=STALE_MS))lines.push(`멈춤 ${x.source} ${x.account} 마지막 실행 ${kstMinute(x.at)}`);
+ return lines;
 }
 
-function parseArgs(argv){
+function parseArgs(argv,nowMs=Date.now()){
  const o={mode:'run',sources:[],dryRun:false,range:null};let start=null,end=null,message='';
  for(let i=0;i<argv.length;i++){const a=argv[i];
   if(a==='--dry-run')o.dryRun=true;else if(a==='--source')o.sources.push(String(argv[++i]||'').toUpperCase());
   else if(a==='--start')start=argv[++i];else if(a==='--end')end=argv[++i];else if(a==='--message')message=String(argv[++i]||'');
   else if(a==='--status')o.mode='status';
   else if(a==='--report'){o.mode='report';o.source=String(argv[++i]||'').toUpperCase();o.status=String(argv[++i]||'');
+   if(o.source!=='EZADMIN')throw new Error('--report는 EZADMIN만 쓸 수 있어요');
    if(o.status!=='ok'&&o.status!=='error')throw new Error('--report 결과는 ok 또는 error예요');}
   else throw new Error('모르는 옵션: '+a);}
  if((start||end)&&!(start&&end))throw new Error('--start와 --end를 함께 주세요');
+ if(start){start=C.day(start);end=C.day(end);
+  if(end>C.kstDay(nowMs))throw new Error('--end는 오늘(KST)보다 늦을 수 없어요');
+  if(start>end)throw new Error('시작(--start)이 끝(--end)보다 늦을 수 없어요');}
  if(o.mode==='report')return {mode:'report',source:o.source,status:o.status,start,end,message};
- if(start)o.range={start:C.day(start),end:C.day(end)};
+ if(start)o.range={start,end};
  return o;
 }
 

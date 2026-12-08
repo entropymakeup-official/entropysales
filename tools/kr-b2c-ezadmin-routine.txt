@@ -1,6 +1,6 @@
 [국내 B2C 이지어드민 매일 수집 - 평일 09:00·11:30·14:30 KST 예약 작업, 하루 한 번만 성공]
 작업 폴더: entropysales-dashboard 저장소(main 최신). node_modules가 없으면 먼저 npm ci.
-알림은 슬랙 이상윤 본인 DM으로만, 실패가 있을 때만 보낸다. 성공하면 보내지 않는다.
+알림은 슬랙 이상윤 본인 DM으로만, 실패(이지어드민 또는 API)가 있을 때만 보낸다. 아무것도 실패하지 않았으면 보내지 않는다. 한 번 실행에 DM은 한 통까지.
 금지: 이지어드민 비밀번호·인증번호 입력, 로그인 버튼 누르기, 이지어드민·FMS 설정 변경, --skip-abnormal 사용(사람이 판단할 때만).
 
 0. %USERPROFILE%\.entropy-kr-b2c-sync\ezadmin\YYYY-MM-DD.done(KST 오늘 날짜) 파일이 있으면 오늘 이미 성공한 것이므로 아무것도 하지 않고 끝낸다.
@@ -16,6 +16,6 @@
    `node tools/kr-b2c-import.cjs "<그 파일>" --basis collected --start <시작> --end <끝> --dry-run`
    오류(읽지 못한 행·기간 밖 행·이상값)가 있으면 적재하지 않고 `--report EZADMIN error --message "<오류 요약 120자>"` 후 4번 알림에 넣는다.
    문제가 없으면 같은 명령을 --dry-run 없이 실행한다. DB 시간 초과(HTTP 500 statement timeout)면 같은 명령을 한 번 더 실행한다.
-   성공하면 `node tools/kr-b2c-sync.cjs --report EZADMIN ok --start <시작> --end <끝> --message "<행 수>행 · 새 <n> · 변경 <n>"` 후 PowerShell `New-Item -ItemType File -Force "%USERPROFILE%\.entropy-kr-b2c-sync\ezadmin\YYYY-MM-DD.done"` 로 빈 파일을 만든다(%USERPROFILE%은 실제 경로로 풀어 쓴다).
+   성공하면(0번 --status에 EZADMIN이 아닌 실패·멈춤 줄이 있으면 4번 알림으로 그 줄들을 담은 DM 한 통을 .done 만들기 전에 먼저 보낸다. 08:00 API 실패가 이지어드민 성공 뒤에 묻히지 않게) `node tools/kr-b2c-sync.cjs --report EZADMIN ok --start <시작> --end <끝> --message "<행 수>행 · 새 <n> · 변경 <n>"` 후 PowerShell `New-Item -ItemType File -Force "%USERPROFILE%\.entropy-kr-b2c-sync\ezadmin\YYYY-MM-DD.done"` 로 빈 파일을 만든다(%USERPROFILE%은 실제 경로로 풀어 쓴다).
    새 판매처가 나왔다는 안내가 있으면 4번 알림에 "새 판매처 미분류 <n>곳"을 넣는다.
-4. 알림: 위 규칙으로 보내기로 한 경우, 0번 API 실패 줄과 2~3번 실패·새 판매처 내용을 DM 한 통으로 묶어 보낸다. 키·토큰·개인정보는 넣지 않는다.
+4. 알림: 위 규칙으로 보내기로 한 경우(성공한 실행의 API 실패 줄 DM 포함), 0번 API 실패·멈춤·기록 없음 줄과 2~3번 실패·새 판매처 내용을 DM 한 통으로 묶어 보낸다. 키·토큰·개인정보는 넣지 않는다.

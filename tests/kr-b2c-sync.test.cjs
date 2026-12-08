@@ -34,6 +34,8 @@ test('naverOrderRow: 허용 칸만, 개인정보 없음, 반품 완료는 수거
  assert.equal(rej.data.cancel_completed_at,null,'거절된 취소는 완료일 없음');
  const done=C.naverOrderRow({...naverDetail,productOrder:{...naverDetail.productOrder,claimType:'CANCEL',claimStatus:'CANCEL_DONE'},cancel:{cancelCompletedDate:'2026-11-09T15:00:00.0+09:00'}});
  assert.equal(done.data.cancel_completed_at,'2026-11-09T15:00:00+09:00');
+ const adm=C.naverOrderRow({...naverDetail,productOrder:{...naverDetail.productOrder,claimType:'CANCEL',claimStatus:'ADMIN_CANCEL_DONE'},cancel:{cancelCompletedDate:'2026-11-09T15:00:00.0+09:00'}});
+ assert.equal(adm.data.cancel_completed_at,'2026-11-09T15:00:00+09:00','ADMIN_CANCEL_DONE도 완료');
  const rrej=C.naverOrderRow({...naverDetail,return:{claimStatus:'RETURN_REJECT',collectCompletedDate:'2026-11-09T10:00:00.0+09:00'}});
  assert.equal(rrej.data.return_completed_at,null,'거절된 반품은 완료일 없음');
 });
@@ -61,7 +63,7 @@ test('cafe24Rows: 품목마다 한 행, 결제수단 배열은 쉼표로',()=>{
 });
 
 test('fasstoOutRow·fasstoItemRows: 출고완료만 done_at, 같은 상품코드 합산',()=>{
- const x={slipNo:'S1',ordNo:'O1',shopNm:'스마트스토어',salChanel:'NAVER',outDiv:'1',wrkStat:'3',parcelNm:'CJ',ordDt:'20261102',outDt:'20261104',updTime:'2026-11-03 17:00:00',invoiceNo:'123',remark:'가짜 주소'};
+ const x={slipNo:'S1',ordNo:'O1',shopNm:'스마트스토어',salChanel:'NAVER',outDiv:'1',wrkStat:'3',parcelNm:'CJ',ordDt:'20261102',outDt:'20261104',updTime:'202611031700',invoiceNo:'123',remark:'가짜 주소'};
  const r=C.fasstoOutRow(x);
  assert.deepEqual(r.data,{slip_no:'S1',ord_no:'O1',shop_name:'스마트스토어',sales_channel:'NAVER',out_div:'parcel',work_status:'DONE',parcel_name:'CJ',ord_date:'2026-11-02',out_date:'2026-11-04',done_at:'2026-11-03T17:00:00+09:00',has_invoice:true});
  assert.equal(C.fasstoOutRow({...x,wrkStat:'2'}).data.done_at,null);assert.equal(C.fasstoOutRow({...x,wrkStat:'2'}).data.out_date,null);
@@ -166,7 +168,7 @@ test('run: 출처·계정별 기간, 500행 묶음 적재, 성공 기록, 파스
  assert.equal(r.status,'ok');
  const rep=db.calls.filter(c=>c.fn==='kr_b2c_sync_report').map(c=>[c.args.p_source,c.args.p_account,c.args.p_status,c.args.p_start,c.args.p_end]);
  assert.deepEqual(rep,[['NAVER_ORDER','store-a','ok','2026-12-04','2026-12-08'],['NAVER_SETTLE','store-a','ok','2026-11-01','2026-12-07'],
-  ['CAFE24_ITEM','mall-a','ok','2026-11-01','2026-12-08'],['FASSTO','fassto','ok','2026-11-24','2026-12-08']]);
+  ['CAFE24_ITEM','mall-a','ok','2026-11-01','2026-12-08'],['FASSTO','fassto','ok','2026-11-01','2026-12-08']]);
  const ing=db.calls.filter(c=>c.fn==='kr_b2c_sync_ingest').map(c=>[c.args.p_source,c.args.p_account,c.args.p_rows.length]);
  assert.deepEqual(ing.filter(x=>x[0]==='NAVER_SETTLE'),[['NAVER_SETTLE','store-a',37]],'11/1~12/7 하루 1행씩');
  assert.deepEqual(ing.filter(x=>x[0].startsWith('FASSTO')),[['FASSTO_OUT','fassto',1],['FASSTO_ITEM','fassto',1]]);
@@ -210,8 +212,86 @@ test('accounts·parseArgs·report·status',async()=>{
  const db=fakeDb([{source:'CAFE24_ITEM',account:'mall-a',status:'error',message:'카페24 재연결 필요(mall-a): HTTP 400',at:'2026-12-08T08:00:03+09:00',last_ok_end:'2026-12-07'}]);
  await K.report({source:'EZADMIN',status:'ok',start:'2026-10-25',end:'2026-12-07',message:'2,973행',fetch:db.fetch,deps:baseDeps()});
  assert.deepEqual(db.calls.at(-1).args,{p_key:'k'.repeat(48),p_source:'EZADMIN',p_account:'ezadmin',p_status:'ok',p_start:'2026-10-25',p_end:'2026-12-07',p_message:'2,973행'});
- const lines=await K.status({fetch:db.fetch,deps:baseDeps()});
- assert.deepEqual(lines,['실패 CAFE24_ITEM mall-a 2026-12-08T08:00:03+09:00 카페24 재연결 필요(mall-a): HTTP 400 (마지막 성공 끝 2026-12-07)']);
+ const lines=await K.status({fetch:db.fetch,deps:baseDeps(),nowMs:Date.parse('2026-12-08T09:00:00+09:00')});
+ assert.deepEqual(lines,['실패 CAFE24_ITEM mall-a 2026-12-08 08:00 KST 카페24 재연결 필요(mall-a): HTTP 400 (마지막 성공 끝 2026-12-07)']);
+});
+
+test('status: 30시간 넘게 멈춘 출처 표시, 최근 정상·EZADMIN은 제외, 기록이 없으면 한 줄',async()=>{
+ const now=Date.parse('2026-12-10T09:00:00+09:00');
+ const st=async rows=>K.status({fetch:fakeDb(rows).fetch,deps:baseDeps(),nowMs:now});
+ const row=(source,account,at,o={})=>({source,account,status:'ok',message:'',at,last_ok_end:'2026-12-09',...o});
+ assert.deepEqual(await st([row('NAVER_ORDER','store-a','2026-12-10T08:00:00+09:00'),row('FASSTO','fassto','2026-12-08T10:00:00Z')]),
+  ['멈춤 FASSTO fassto 마지막 실행 2026-12-08 19:00 KST'],'신선한 행은 제외, 오래된 행은 KST로');
+ assert.deepEqual(await st([row('NAVER_ORDER','store-a','2026-12-09T02:59:00+09:00'),row('EZADMIN','ezadmin','2026-11-01T09:00:00+09:00')]),
+  ['멈춤 NAVER_ORDER store-a 마지막 실행 2026-12-09 02:59 KST'],'30시간 1분 전은 멈춤, EZADMIN은 검사 제외');
+ assert.deepEqual(await st([row('CAFE24_ITEM','mall-a','2026-12-09T03:01:00+09:00')]),[],'29시간 59분 전은 정상');
+ assert.deepEqual(await st([]),['수집 기록 없음']);
+ assert.deepEqual(await st([row('EZADMIN','ezadmin','2026-12-10T08:00:00+09:00')]),['수집 기록 없음'],'EZADMIN만 있으면 API 기록 없음');
+});
+
+test('parseArgs: 오늘 이후 --end·start>end 거부, --report는 EZADMIN만',()=>{
+ const now=Date.parse('2026-12-08T10:00:00+09:00');
+ assert.throws(()=>K.parseArgs(['--start','2026-12-01','--end','2026-12-09'],now),/오늘/);
+ assert.throws(()=>K.parseArgs(['--start','2026-12-05','--end','2026-12-01'],now),/시작/);
+ assert.deepEqual(K.parseArgs(['--start','2026-12-01','--end','2026-12-08'],now).range,{start:'2026-12-01',end:'2026-12-08'});
+ assert.throws(()=>K.parseArgs(['--report','FASSTO','ok'],now),/EZADMIN/);
+ assert.equal(K.parseArgs(['--report','ezadmin','ok'],now).source,'EZADMIN');
+});
+
+test('window 도우미: Fassto·카페24 기간은 last_ok_end와 FIRST_DAY를 따른다',()=>{
+ const T='2026-12-08',w=(last,back)=>C.lookbackWindow({last,today:T,backDays:back});
+ assert.deepEqual(w(null,14),{start:'2026-11-01',end:T},'처음이면 FIRST_DAY');
+ assert.deepEqual(w('2026-12-08',14),{start:'2026-11-24',end:T},'오늘 끝난 직후면 오늘−14');
+ assert.deepEqual(w('2026-12-07',14),{start:'2026-11-23',end:T},'어제 끝났으면 last−14');
+ assert.deepEqual(w('2026-12-07',59),{start:'2026-11-01',end:T},'오늘−59가 FIRST_DAY보다 이르면 FIRST_DAY');
+ assert.deepEqual(w('2026-10-29',14),{start:'2026-11-01',end:T},'FIRST_DAY보다 이르면 잘라냄');
+ assert.deepEqual(w('2026-11-18',14),{start:'2026-11-04',end:T},'last 40일 전 = last−14');
+ assert.deepEqual(C.lookbackWindow({last:'2026-11-20',today:'2027-03-15',backDays:14}),{start:'2026-11-06',end:'2027-02-03'},'90일 상한');
+ assert.deepEqual(C.lookbackWindow({last:null,today:'2027-03-15',backDays:14}),{start:'2026-11-01',end:'2027-01-29'});
+});
+
+test('collect: Fassto·카페24는 last_ok_end·FIRST_DAY 기준 기간, --start/--end가 우선',async()=>{
+ const dir=tmp(),seen={};
+ const cafe={orders:async(s,e)=>{seen.cafe=[s,e];return [];}},fas={deliveries:async(s,e)=>{(seen.fas??=[]).push([s,e]);return [];},detail:async()=>[]};
+ const base={today:'2026-12-08',nowMs:Date.parse('2026-12-08T08:00:00+09:00'),dir};
+ let g=await K.collect({...base,source:'CAFE24_ITEM',account:'m',client:cafe,lastOk:null});assert.deepEqual([g.start,g.end],['2026-11-01','2026-12-08']);
+ g=await K.collect({...base,source:'CAFE24_ITEM',account:'m',client:cafe,lastOk:'2026-12-07'});assert.deepEqual([g.start,g.end],['2026-11-01','2026-12-08'],'today−59가 FIRST_DAY보다 이르면 FIRST_DAY');
+ g=await K.collect({...base,today:'2027-01-20',source:'CAFE24_ITEM',account:'m',client:cafe,lastOk:'2027-01-19'});assert.deepEqual([g.start,g.end],['2026-11-21','2027-01-20'],'last−59가 오늘−59보다 이르면 last−59');
+ g=await K.collect({...base,today:'2027-01-20',source:'CAFE24_ITEM',account:'m',client:cafe,lastOk:'2026-12-01'});assert.deepEqual([g.start,g.end],['2026-11-01','2027-01-20'],'last−59는 FIRST_DAY로 잘림');
+ g=await K.collect({...base,source:'FASSTO',account:'fassto',client:fas,lastOk:null});assert.deepEqual([g.start,g.end],['2026-11-01','2026-12-08']);
+ g=await K.collect({...base,source:'FASSTO',account:'fassto',client:fas,lastOk:'2026-12-08'});assert.deepEqual([g.start,g.end],['2026-11-24','2026-12-08'],'오늘−14');
+ g=await K.collect({...base,source:'FASSTO',account:'fassto',client:fas,lastOk:'2026-11-20'});assert.deepEqual([g.start,g.end],['2026-11-06','2026-12-08'],'last−14');
+ g=await K.collect({...base,today:'2027-03-15',source:'FASSTO',account:'fassto',client:fas,lastOk:null});assert.deepEqual([g.start,g.end],['2026-11-01','2027-01-29'],'90일 상한');
+ g=await K.collect({...base,source:'FASSTO',account:'fassto',client:fas,lastOk:'2026-12-07',range:{start:'2026-11-10',end:'2026-11-12'}});assert.deepEqual([g.start,g.end],['2026-11-10','2026-11-12']);
+});
+
+test('cafe24Client 토큰: 400·401만 재연결 필요, 일시 오류는 재시도 안내, 저장은 한 번 재시도',async()=>{
+ const now=Date.parse('2026-12-08T10:00:00+09:00');
+ const mk=(fetch,save)=>K.cafe24Client({mall:'mall-a',app:{id:'cid',secret:'csec'},nowMs:()=>now,wait:async()=>{},fetch,
+  tokens:{load:()=>({access_token:'OLD',refresh_token:'R1',expires_at:'2026-12-08T10:05:00.000'}),save}});
+ const okFetch=async url=>url.endsWith('/oauth/token')?jsonRes({access_token:'NEWTOKEN',refresh_token:'R2',expires_at:'2026-12-08T12:00:00.000'}):jsonRes({orders:[]});
+ for(const st of [400,401])await assert.rejects(()=>mk(async()=>jsonRes({error:'x'},st),()=>{}).orders('2026-12-01','2026-12-08'),/^Error: 카페24 재연결 필요\(mall-a\)/);
+ await assert.rejects(()=>mk(async()=>jsonRes({error:'x'},503),()=>{}).orders('2026-12-01','2026-12-08'),/^Error: 카페24 토큰 갱신 일시 실패 — 다음 실행에서 다시 시도$/);
+ await assert.rejects(()=>mk(async()=>{throw new Error('network down');},()=>{}).orders('2026-12-01','2026-12-08'),/일시 실패/);
+ let n=0;const calls=[];
+ assert.deepEqual(await mk(okFetch,(m,t)=>{calls.push(t.refresh_token);if(++n===1)throw new Error('디스크 오류');}).orders('2026-12-01','2026-12-08'),[]);
+ assert.deepEqual(calls,['R2','R2'],'저장 한 번 재시도 후 성공');
+ let err;try{await mk(okFetch,()=>{throw new Error('NEWTOKEN 쓰기 실패');}).orders('2026-12-01','2026-12-08');}catch(e){err=e;}
+ assert.equal(err.message,'카페24 새 토큰 저장 실패 — 재연결 필요');assert.doesNotMatch(err.message,/NEWTOKEN|R2/);
+});
+
+test('복호화 결과 JSON이 깨지면 내용 없이 형식 오류',()=>{
+ const file=path.join(fs.mkdtempSync(path.join(os.tmpdir(),'krcred-')),'a.dpapi.xml');fs.writeFileSync(file,'');
+ assert.throws(()=>K.readCredential(file,()=>'{secret: SECRETVALUE'),e=>e.message==='암호화 저장 파일 형식을 읽지 못했어요');
+ const dir=tmp();fs.writeFileSync(path.join(dir,'m.token.dpapi'),'x');
+ const store=K.cafe24TokenStore({dir,blob:()=>Buffer.from('not json SECRETVALUE')});
+ assert.throws(()=>store.load('m'),e=>e.message==='암호화 저장 파일 형식을 읽지 못했어요');
+});
+
+test('이지어드민 예약 절차: API 실패 줄은 성공 시에도 DM으로, 성공·실패 없으면 DM 없음',()=>{
+ const t=fs.readFileSync(path.join(__dirname,'../tools/kr-b2c-ezadmin-routine.txt'),'utf8');
+ assert.match(t,/성공하면\(0번[^\n]*실패·멈춤 줄이 있으면[^\n]*DM 한 통을 \.done 만들기 전에/);
+ assert.match(t,/아무것도 실패하지 않았으면 보내지 않는다/);
 });
 
 test('run: 새 잠금 파일이 있으면 locked, DB·API 호출 없음',async()=>{

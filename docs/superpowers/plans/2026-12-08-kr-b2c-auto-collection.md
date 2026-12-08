@@ -1353,7 +1353,7 @@ Expected: 전체 PASS.
 
 Supabase 프로젝트 `qqmhxnwmasamkqsbnrvw`에 `sql/kr-b2c-sync.sql` 전체를 마이그레이션 `kr_b2c_auto_collection`으로 적용한다. 확인 SQL:
 ```sql
-select count(*) from erp.kr_b2c_source_fields;  -- 72 (네이버 주문 21, 정산 11, 카페24 27, 파스토 출고 10·품목 3)
+select count(*) from erp.kr_b2c_source_fields;  -- 73 (네이버 주문 21, 정산 11, 카페24 27, 파스토 출고 11·품목 3)
 select has_function_privilege('anon','public.kr_b2c_sync_ingest(text,text,text,jsonb)','execute'); -- true
 select has_table_privilege('authenticated','erp.kr_b2c_source_rows','select'); -- false
 ```
