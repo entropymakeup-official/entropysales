@@ -131,3 +131,77 @@ test('DPAPI 도우미: PowerShell에 값은 표준입력·환경변수로만',()
  assert.deepEqual([...K.dpapiBlob('protect',Buffer.from([1,2,3]),exec)],[3,2,1]);
  assert.equal(seen[1].opt.env.KR_DPAPI_MODE,'protect');
 });
+
+const os=require('node:os');
+function fakeDb(last=[]){
+ const calls=[];
+ const fetch=async(url,opt)=>{const fn=url.split('/rpc/')[1],args=JSON.parse(opt.body);calls.push({fn,args});
+  if(fn==='kr_b2c_sync_last')return {ok:true,status:200,text:async()=>JSON.stringify(last)};
+  if(fn==='kr_b2c_sync_ingest')return {ok:true,status:200,text:async()=>JSON.stringify({new:args.p_rows.length,changed:0,same:0})};
+  if(fn==='kr_b2c_sync_report')return {ok:true,status:204,text:async()=>''};
+  throw new Error('unexpected '+url);};
+ return {calls,fetch};
+}
+const baseDeps=(o={})=>({b2cConfig:{supabase:{url:'https://db.example',anonKey:'anon'}},secrets:{SYNC_KEY:'k'.repeat(48)},accounts:{naver:['store-a'],cafe24:['mall-a']},
+ naver:()=>({changedIds:async()=>['P1'],productOrders:async ids=>ids.map(i=>({...naverDetail,productOrder:{...naverDetail.productOrder,productOrderId:i}})),
+  settleCase:async d=>[{productOrderId:'P1',orderId:'O1',productOrderType:'PROD_ORDER',settleType:'NORMAL_SETTLE_ORIGINAL',settleBasisDate:d,paySettleAmount:1000,settleExpectAmount:900}]}),
+ cafe24:()=>({orders:async()=>[{order_id:'X',paid:'T',canceled:'F',items:[{order_item_code:'X-01',quantity:1,payment_amount:'1000.00'}]}]}),
+ fassto:()=>({deliveries:async(s,e,div)=>div==='1'?[{slipNo:'S1',ordNo:'O1',outDiv:'',wrkStat:'3',updTime:'2026-12-07 17:00:00',ordDt:'20261207'}]:[],
+  detail:async()=>[{goods:[{cstGodCd:'P0',ordQty:2}]}]}),...o});
+const tmp=()=>fs.mkdtempSync(path.join(os.tmpdir(),'krsync-'));
+
+test('run: 출처·계정별 기간, 500행 묶음 적재, 성공 기록, 파스토 상세는 바뀐 출고만',async()=>{
+ const dir=tmp(),db=fakeDb([{source:'NAVER_ORDER',account:'store-a',status:'ok',last_ok_end:'2026-12-07'}]);
+ const now=Date.parse('2026-12-08T08:00:00+09:00');
+ let details=0;const deps=baseDeps({fassto:()=>({...baseDeps().fassto(),detail:async()=>{details++;return [{goods:[{cstGodCd:'P0',ordQty:2}]}];}})});
+ const r=await K.run({dir,fetch:db.fetch,nowMs:now,out:()=>{},deps});
+ assert.equal(r.status,'ok');
+ const rep=db.calls.filter(c=>c.fn==='kr_b2c_sync_report').map(c=>[c.args.p_source,c.args.p_account,c.args.p_status,c.args.p_start,c.args.p_end]);
+ assert.deepEqual(rep,[['NAVER_ORDER','store-a','ok','2026-12-04','2026-12-08'],['NAVER_SETTLE','store-a','ok','2026-11-01','2026-12-07'],
+  ['CAFE24_ITEM','mall-a','ok','2026-11-01','2026-12-08'],['FASSTO','fassto','ok','2026-11-24','2026-12-08']]);
+ const ing=db.calls.filter(c=>c.fn==='kr_b2c_sync_ingest').map(c=>[c.args.p_source,c.args.p_account,c.args.p_rows.length]);
+ assert.deepEqual(ing.filter(x=>x[0]==='NAVER_SETTLE'),[['NAVER_SETTLE','store-a',37]],'11/1~12/7 하루 1행씩');
+ assert.deepEqual(ing.filter(x=>x[0].startsWith('FASSTO')),[['FASSTO_OUT','fassto',1],['FASSTO_ITEM','fassto',1]]);
+ await K.run({dir,fetch:db.fetch,nowMs:now,out:()=>{},deps});
+ assert.equal(details,1,'같은 updTime 출고는 상세를 다시 부르지 않음');
+});
+
+test('run: 한 출처 실패는 기록하고 나머지는 계속, 묶음은 500행씩',async()=>{
+ const dir=tmp(),db=fakeDb();
+ const deps=baseDeps({accounts:{naver:['store-a'],cafe24:['mall-a','mall-b']},
+  cafe24:acc=>acc==='mall-a'?{orders:async()=>{throw new Error('카페24 재연결 필요(mall-a): HTTP 400');}}
+   :{orders:async()=>[{order_id:'Y',items:Array.from({length:1201},(_,i)=>({order_item_code:'Y-'+i,quantity:1}))}]}});
+ const out=[];const r=await K.run({dir,fetch:db.fetch,nowMs:Date.parse('2026-12-08T08:00:00+09:00'),out:l=>out.push(l),deps,sources:['CAFE24_ITEM']});
+ assert.equal(r.status,'error');process.exitCode=0;// run이 종료 코드를 1로 두므로 시험 프로세스에서는 되돌린다
+ const rep=db.calls.filter(c=>c.fn==='kr_b2c_sync_report').map(c=>[c.args.p_account,c.args.p_status,c.args.p_message]);
+ assert.deepEqual(rep.map(r=>[r[0],r[1]]),[['mall-a','error'],['mall-b','ok']]);
+ assert.match(rep[0][2],/^카페24 재연결 필요\(mall-a\)/);assert.match(rep[1][2],/^품목 1201행 · 새 1201/);
+ assert.deepEqual(db.calls.filter(c=>c.fn==='kr_b2c_sync_ingest').map(c=>c.args.p_rows.length),[500,500,201]);
+ assert.ok(out.some(l=>l.includes('mall-a') && l.includes('재연결')));
+});
+
+test('run --dry-run: DB에 쓰지 않고 dry-run 폴더에 행 저장(개인정보 없음)',async()=>{
+ const dir=tmp(),db=fakeDb();
+ await K.run({dir,fetch:db.fetch,nowMs:Date.parse('2026-12-08T08:00:00+09:00'),out:()=>{},dryRun:true,range:{start:'2026-11-01',end:'2026-11-30'},deps:baseDeps(),sources:['NAVER_ORDER']});
+ assert.equal(db.calls.length,0);
+ const f=JSON.parse(fs.readFileSync(path.join(dir,'dry-run','NAVER_ORDER-store-a.json'),'utf8'));
+ assert.deepEqual([f.start,f.end,f.rows.length],['2026-11-01','2026-11-30',1]);
+ assert.doesNotMatch(JSON.stringify(f),/가짜|010|서울/);
+});
+
+test('accounts·parseArgs·report·status',async()=>{
+ const nd=tmp(),cd=tmp();
+ for(const f of ['store-a.dpapi.xml','store-b.dpapi.xml','note.txt'])fs.writeFileSync(path.join(nd,f),'');
+ for(const f of ['app.dpapi.xml','mall-a.token.dpapi'])fs.writeFileSync(path.join(cd,f),'');
+ assert.deepEqual(K.accounts({naverDir:nd,cafe24Dir:cd}),{naver:['store-a','store-b'],cafe24:['mall-a']});
+ assert.deepEqual(K.parseArgs(['--source','fassto','--dry-run']),{mode:'run',sources:['FASSTO'],dryRun:true,range:null});
+ assert.deepEqual(K.parseArgs(['--report','EZADMIN','ok','--start','2026-10-25','--end','2026-12-07','--message','2,973행']),
+  {mode:'report',source:'EZADMIN',status:'ok',start:'2026-10-25',end:'2026-12-07',message:'2,973행'});
+ assert.throws(()=>K.parseArgs(['--report','EZADMIN','maybe']),/ok 또는 error/);
+ assert.throws(()=>K.parseArgs(['--start','2026-11-01']),/함께/);
+ const db=fakeDb([{source:'CAFE24_ITEM',account:'mall-a',status:'error',message:'카페24 재연결 필요(mall-a): HTTP 400',at:'2026-12-08T08:00:03+09:00',last_ok_end:'2026-12-07'}]);
+ await K.report({source:'EZADMIN',status:'ok',start:'2026-10-25',end:'2026-12-07',message:'2,973행',fetch:db.fetch,deps:baseDeps()});
+ assert.deepEqual(db.calls.at(-1).args,{p_key:'k'.repeat(48),p_source:'EZADMIN',p_account:'ezadmin',p_status:'ok',p_start:'2026-10-25',p_end:'2026-12-07',p_message:'2,973행'});
+ const lines=await K.status({fetch:db.fetch,deps:baseDeps()});
+ assert.deepEqual(lines,['실패 CAFE24_ITEM mall-a 2026-12-08T08:00:03+09:00 카페24 재연결 필요(mall-a): HTTP 400 (마지막 성공 끝 2026-12-07)']);
+});
