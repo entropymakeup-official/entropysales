@@ -28,10 +28,12 @@ function validYmd(y,m,d){const iso=`${y}-${m}-${d}`;const dt=new Date(iso+'T00:0
 // 시각 → KST ISO(초 단위). 시간대가 있으면 변환, 없으면 KST로 본다.
 function kstTs(v){
  const t=s(v);if(!t)return null;
- let m=/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/.exec(t);
- if(m){if(!validYmd(m[1],m[2],m[3]))throw new Error('시각 형식: '+t);return `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}+09:00`;}
+ const okHms=(h,mi,se)=>+h<24&&+mi<60&&+se<60;
+ // 숫자만: 14자리(초까지) 또는 12자리(분까지, 파스토 updTime)
+ let m=/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?$/.exec(t);
+ if(m){const se=m[6]||'00';if(!validYmd(m[1],m[2],m[3])||!okHms(m[4],m[5],se))throw new Error('시각 형식: '+t);return `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${se}+09:00`;}
  m=/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-]\d{2}:?\d{2})?$/.exec(t);
- if(!m||!validYmd(m[1],m[2],m[3]))throw new Error('시각 형식: '+t);
+ if(!m||!validYmd(m[1],m[2],m[3])||!okHms(m[4],m[5],m[6]))throw new Error('시각 형식: '+t);
  if(!m[8])return `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}+09:00`;
  const ms=Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}${m[8].length===5?m[8].slice(0,3)+':'+m[8].slice(3):m[8]}`);
  if(!Number.isFinite(ms))throw new Error('시각 형식: '+t);

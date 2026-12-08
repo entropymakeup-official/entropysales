@@ -14,6 +14,8 @@ test('kstTs·day: 형식 정규화',()=>{
  assert.equal(C.kstTs('2026-11-03T06:00:00Z'),'2026-11-03T15:00:00+09:00');
  assert.equal(C.kstTs('2026-11-03 15:00:00'),'2026-11-03T15:00:00+09:00','시간대 없으면 KST');
  assert.equal(C.kstTs('20261103150000'),'2026-11-03T15:00:00+09:00');
+ assert.equal(C.kstTs('202611031049'),'2026-11-03T10:49:00+09:00','12자리(파스토 updTime)');
+ assert.throws(()=>C.kstTs('20261103256100'),/시각 형식/);assert.throws(()=>C.kstTs('2026-11-03 24:00:00'),/시각 형식/);
  assert.equal(C.kstTs(''),null);assert.equal(C.kstTs(null),null);
  assert.throws(()=>C.kstTs('3일 지연'),/시각 형식/);
  assert.equal(C.day('2026-11-02 10:00'),'2026-11-02');assert.equal(C.day('20261102'),'2026-11-02');assert.equal(C.day(''),null);
