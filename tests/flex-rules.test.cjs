@@ -34,6 +34,15 @@ test('같은 사람이 결재와 참조에 같이 있으면 안 된다',()=>{
  assert.ok(validateRules(r).some(x=>x.includes('중복')));
 });
 
+test('빈 이름은 결재·참조에 넣을 수 없다',()=>{
+ const r=example();r.tax_invoice.approvers=[' '];
+ const e=validateRules(r);
+ assert.ok(e.some(x=>x.includes('빈 이름')));
+ assert.ok(e.some(x=>x.includes('결재자')));
+ const r2=example();r2.tax_invoice.cc=[...r2.tax_invoice.cc,''];
+ assert.ok(validateRules(r2).some(x=>x.includes('빈 이름')));
+});
+
 test('칸 모양이 틀리면 알려준다',()=>{
  const r=example();r.payment.confirmed='yes';r.payment.cc='대표';
  const e=validateRules(r);

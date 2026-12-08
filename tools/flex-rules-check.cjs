@@ -15,11 +15,12 @@ function validateRules(rules){
   for(const k of ['approvers','cc','required_files'])if(!isStrArr(r[k]))e.push(`${t}: ${k}는 글자 목록이어야 함`);
   if(typeof r.confirmed!=='boolean')e.push(`${t}: confirmed는 true/false여야 함`);
   const people=[...(isStrArr(r.approvers)?r.approvers:[]),...(isStrArr(r.cc)?r.cc:[])];
+  if(people.some(p=>!p.trim()))e.push(`${t}: 결재·참조에 빈 이름`);
   if(people.some(p=>BANNED.test(p)))e.push(`${t}: 피네스트는 결재선·참조에 넣지 않음`);
   if(new Set(people.map(p=>p.trim())).size!==people.length)e.push(`${t}: 결재·참조에 같은 사람 중복`);
   if(r.confirmed===true){
    if(typeof r.form!=='string'||!r.form.trim())e.push(`${t}: 확정인데 양식 이름이 비어 있음`);
-   if(!isStrArr(r.approvers)||r.approvers.length===0)e.push(`${t}: 확정인데 결재자가 없음`);
+   if(!isStrArr(r.approvers)||r.approvers.filter(p=>p.trim()).length===0)e.push(`${t}: 확정인데 결재자가 없음`);
   }
  }
  return e;
