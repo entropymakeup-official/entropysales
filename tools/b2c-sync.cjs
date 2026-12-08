@@ -221,4 +221,4 @@ if(require.main===module){
  let a;try{a=parseArgs(process.argv.slice(2));}catch(e){console.error(e.message);process.exit(2);}
  run(a).catch(e=>{console.error('실패: '+e.message);process.exitCode=1;});
 }
-module.exports={run,syncChannel,amazonClient,shopifyClient,readDpapi,loadConfig,defaultDir,parseArgs,rpc,TEMPLATE,SHOPIFY_QUERY};
+module.exports={run,syncChannel,amazonClient,shopifyClient,readDpapi,loadConfig,defaultDir,parseArgs,rpc,http,TEMPLATE,SHOPIFY_QUERY};
