@@ -78,3 +78,56 @@ test('FIELDS가 SQL 칸 목록과 같다',()=>{
  const got={};for(const m of sql.matchAll(/\('(NAVER_ORDER|NAVER_SETTLE|CAFE24_ITEM|FASSTO_OUT|FASSTO_ITEM)','([a-z_]+)','(text|int|date|ts|bool)'\)/g))(got[m[1]]??=[]).push(m[2]);
  for(const k of Object.keys(C.FIELDS))assert.deepEqual([...C.FIELDS[k]].sort(),got[k].sort(),k);
 });
+
+const K=require('../tools/kr-b2c-sync.cjs');
+const bcrypt=require('bcryptjs');
+const jsonRes=(body,status=200)=>({ok:status<300,status,text:async()=>JSON.stringify(body)});
+
+test('naverClient: bcrypt 서명 토큰, 변경 목록 이어받기, 300개씩 상세 조회, 정산 페이지',async()=>{
+ const salt=bcrypt.genSaltSync(4),calls=[];
+ const fetch=async(url,opt={})=>{calls.push({url,opt});
+  if(url.endsWith('/v1/oauth2/token')){const p=new URLSearchParams(opt.body);
+   assert.equal(Buffer.from(p.get('client_secret_sign'),'base64').toString(),bcrypt.hashSync(`id_${p.get('timestamp')}`,salt));
+   assert.equal(p.get('type'),'SELF');return jsonRes({access_token:'T',expires_in:10800});}
+  if(url.includes('last-changed-statuses')){const q=new URL(url).searchParams;
+   return q.get('moreSequence')?jsonRes({data:{lastChangeStatuses:[{productOrderId:'P2'},{productOrderId:'P1'}]}})
+    :jsonRes({data:{lastChangeStatuses:[{productOrderId:'P1'}],more:{moreFrom:'2026-12-07T05:00:00.000+09:00',moreSequence:'7'}}});}
+  if(url.endsWith('/product-orders/query')){const ids=JSON.parse(opt.body).productOrderIds;return jsonRes({data:ids.map(i=>({productOrder:{productOrderId:i}}))});}
+  if(url.includes('/settle/case')){const p=Number(new URL(url).searchParams.get('pageNumber'));return jsonRes({elements:[{productOrderId:'P'+p}],pagination:{totalPages:2}});}
+  throw new Error('unexpected '+url);};
+ const n=K.naverClient({cred:{id:'id',secret:salt},fetch,wait:async()=>{}});
+ assert.deepEqual(await n.changedIds('2026-12-07T00:00:00.000+09:00','2026-12-08T00:00:00.000+09:00'),['P1','P2']);
+ const second=calls.filter(c=>c.url.includes('last-changed'))[1];assert.equal(new URL(second.url).searchParams.get('lastChangedFrom'),'2026-12-07T05:00:00.000+09:00');
+ assert.equal((await n.productOrders(Array.from({length:301},(_,i)=>'P'+i))).length,301);
+ assert.equal(calls.filter(c=>c.url.endsWith('/product-orders/query')).length,2);
+ assert.deepEqual((await n.settleCase('2026-11-05')).map(e=>e.productOrderId),['P1','P2']);
+ assert.equal(calls.filter(c=>c.url.endsWith('/oauth2/token')).length,1,'토큰은 한 번만');
+});
+
+test('cafe24Client: 만료 10분 전이면 갱신해 바로 저장, 500건씩 페이지, 갱신 실패는 재연결 필요',async()=>{
+ const saved=[],now=Date.parse('2026-12-08T10:00:00+09:00');
+ const tokens={load:()=>({access_token:'OLD',refresh_token:'R1',expires_at:'2026-12-08T10:05:00.000'}),save:(m,t)=>saved.push([m,t])};
+ let page=0;
+ const fetch=async(url,opt={})=>{
+  if(url.endsWith('/oauth/token')){assert.equal(opt.headers.Authorization,'Basic '+Buffer.from('cid:csec').toString('base64'));
+   assert.equal(new URLSearchParams(opt.body).get('refresh_token'),'R1');return jsonRes({access_token:'NEW',refresh_token:'R2',expires_at:'2026-12-08T12:00:00.000'});}
+  assert.equal(opt.headers.Authorization,'Bearer NEW');page++;
+  return jsonRes({orders:Array.from({length:page===1?500:3},(_,i)=>({order_id:`${page}-${i}`,items:[]}))});};
+ const c=K.cafe24Client({mall:'mall-a',app:{id:'cid',secret:'csec'},tokens,fetch,nowMs:()=>now,wait:async()=>{}});
+ assert.equal((await c.orders('2026-10-10','2026-12-08')).length,503);
+ assert.deepEqual(saved.map(x=>[x[0],x[1].refresh_token]),[['mall-a','R2']]);
+ const bad=K.cafe24Client({mall:'mall-a',app:{id:'cid',secret:'csec'},tokens,nowMs:()=>now,wait:async()=>{},fetch:async()=>jsonRes({error:'invalid_grant'},400)});
+ await assert.rejects(()=>bad.orders('2026-12-01','2026-12-08'),/^Error: 카페24 재연결 필요\(mall-a\)/);
+});
+
+test('DPAPI 도우미: PowerShell에 값은 표준입력·환경변수로만',()=>{
+ const seen=[],file=path.join(fs.mkdtempSync(path.join(require('node:os').tmpdir(),'krcred-')),'app.dpapi.xml');fs.writeFileSync(file,'');
+ const exec=(cmd,args,opt)=>{seen.push({cmd,args,opt});
+  if(opt.env.KR_DPAPI_FILE)return JSON.stringify({id:'cid',secret:'csec'});
+  return Buffer.from(opt.input,'base64').reverse().toString('base64');};
+ assert.deepEqual(K.readCredential(file,exec),{id:'cid',secret:'csec'});
+ assert.equal(seen[0].opt.env.KR_DPAPI_FILE,file);assert.doesNotMatch(seen[0].args.join(' '),/app\.dpapi/);
+ assert.throws(()=>K.readCredential(file+'.none',exec),/암호화 저장 파일이 없어요/);
+ assert.deepEqual([...K.dpapiBlob('protect',Buffer.from([1,2,3]),exec)],[3,2,1]);
+ assert.equal(seen[1].opt.env.KR_DPAPI_MODE,'protect');
+});
