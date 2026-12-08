@@ -133,3 +133,11 @@ DB 소유자·서비스 관리자의 SQL 권한 자체를 제한하는 기능은
 - **설치 전**: 표가 없어도 화면은 열리고, 모든 거래처가 기존처럼 RSP 기준으로 계산됩니다(기준 소비자가 편집은 변경 요청 제출 단계에서 거절).
 
 설치 순서: `sql/customer-retail-prices.sql`을 먼저 실행한 뒤 `customer-prices.js`, `app.js`, `index.html`, `admin-approvals.js`, `change-summary.js`를 배포합니다. 그다음 해당 거래처 가격표의 기준 소비자가를 변경 요청으로 등록합니다.
+
+## 세금계산서·구매확인서 발급내역 추가 (2026-11-27)
+
+클로브 매출 계산서와 구매확인서를 `tools/tax-issuance-import.cjs`가 만든 승인 요청으로 추가합니다(절차: docs/tax-issuance-import.md).
+
+- **`tax_invoice_amounts` insert**: 승인번호·작성일·발급일이 있고, `record_kind`가 `original`|`correction`, 통화 `KRW`, 공급가액+세액=합계(세 값 모두 숫자)이며, 거래처 사업자번호(숫자만)가 `buyer_business_number`와 같을 때만 허용합니다. 어긋나면 `TAX_INVOICE_AMOUNT_INSERT_INVALID` 또는 `TAX_INVOICE_AMOUNT_BUYER_MISMATCH`로 거절합니다. update는 `customer_id`만, delete는 금지입니다.
+- **`purchase_confirmations` insert**: `doc_number`·`issued_date`가 있고 `amount_krw`가 숫자이며, 거래처 사업자번호(숫자만)가 `buyer_business_number`와 같을 때만 허용합니다(`PURCHASE_CONFIRMATION_INVALID`·`PURCHASE_CONFIRMATION_BUYER_MISMATCH`). update는 `customer_id`·`tax_invoice_approval_number`만, delete는 금지입니다(`PURCHASE_CONFIRMATION_LINK_ONLY`).
+- **서버**: `sql/tax-issuance.sql`, 되돌리기 `sql/tax-issuance-rollback.sql`. 설치된 정의에서 표식을 정확히 1번 찾지 못하거나 이미 설치됐으면 중단합니다.

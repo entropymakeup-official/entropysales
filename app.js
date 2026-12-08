@@ -98,6 +98,7 @@ const SALES_TYPES = ['Paid','FOC','GWP','Sample','Replacement','Lost'];
 const INV_ST = ['Provisional','Ordered','Paid','Closed','Cancelled'];
 const TAX_ST = ['발행예정','발행완료','직접입금','직수출','취소'];
 let _taxRecords=[]; // {customer_id, month, status}
+let _purchaseConfirmations=[]; // null이면 읽기 실패
 const DOC_TYPES = ['사업자등록증','통장사본','LOA','인증서','제품 서류','계약서','기타'];
 
 // ─── 캐시 ───
@@ -201,7 +202,7 @@ async function loadAll(){
 
 async function _loadAllInner(generation=_loadAllGeneration){
   // 모든 쿼리 동시에 병렬 실행 (세금계산서 확인금액 원장·면세점 정산 원장은 별도 상태로 읽고 주문 매출에 합산하지 않음)
-  const [c,p,inv,s,d,sch,goal,tr,crp,,,sp]=await Promise.all([
+  const [c,p,inv,s,d,sch,goal,tr,crp,,,sp,pcs]=await Promise.all([
     sb.from('customers').select('*').order('name'),
     sb.from('products').select('*').order('name'),
     sb.from('invoices').select('*').order('order_date',{ascending:false}),
@@ -213,7 +214,8 @@ async function _loadAllInner(generation=_loadAllGeneration){
     sb.from('customer_retail_prices').select('*').order('barcode'),
     loadDashboardTaxLedger(),
     loadDashboardConsignment(),
-    sb.from('app_settings').select('value').eq('key','supplier_profile').maybeSingle()
+    sb.from('app_settings').select('value').eq('key','supplier_profile').maybeSingle(),
+    sb.from('purchase_confirmations').select('doc_number,customer_id,issued_date,amount_krw,qty_text,tax_invoice_approval_number')
   ]);
   if(generation!==_loadAllGeneration)return false;
   // invoice_items 전체 로드 - 1000행씩 끝까지 페이지네이션 (상한 없음). 세션이 바뀌면 이전 조회를 캐시에 반영하지 않음.
@@ -239,6 +241,7 @@ async function _loadAllInner(generation=_loadAllGeneration){
     localStorage.setItem('revenue_goal',_revenueGoal);
   }
   _taxRecords=tr.data||[];
+  _purchaseConfirmations=pcs&&!pcs.error?(pcs.data||[]):null;
   _customerRetailPrices=crp?.error?[]:(crp?.data||[]);
   _items=loadedItems;
   return true;
@@ -3081,6 +3084,9 @@ function renderStockTable(){
 function renderTax(){
   document.getElementById('topbar-actions').innerHTML='<button class="btn btn-green" onclick="exportTax()"><i class="ti ti-file-spreadsheet"></i> Excel 다운로드</button>';
   const summary=DashboardModel.summarizeTax(_invoices,_items,DashboardModel.allTimePeriod(_invoices,today()),_customers,_taxRecords);
+  const ledgerRows=(typeof _taxLedgerState!=='undefined'&&Array.isArray(_taxLedgerState.rows))?_taxLedgerState.rows:[];
+  window._taxIssued=TaxIssuance.attach(summary.taxRows,ledgerRows,_purchaseConfirmations||[]);
+  summary.taxRows=window._taxIssued.rows;
   window._taxSummary=summary;
   const months=[...new Set(summary.taxRows.map(r=>r.month))].sort();
   const years=[...new Set(months.map(m=>m.slice(0,4)))].sort().reverse();
@@ -3096,7 +3102,7 @@ function renderTax(){
     <select id="ft-m" onchange="selectTaxMonth(this.value)"><option value="">전체 월</option>${months.map(m=>`<option>${m}</option>`).join('')}</select>
     <select id="ft-st" onchange="filterTax()"><option value="">상태 전체</option>${[...TAX_ST,'연결 확인 필요'].map(s=>`<option>${s}</option>`).join('')}</select>
     <select id="ft-tax" onchange="filterTax()"><option value="">과세구분 전체</option><option>과세</option><option>영세</option><option>미확인</option></select>
-  </div><div id="tax-reconciliation" class="dash-basis"></div><div id="tax-content"></div>`;
+  </div><div id="tax-issued-kpi" class="dash-basis"></div><div id="tax-reconciliation" class="dash-basis"></div><div id="tax-content"></div><div id="tax-unmatched"></div>`;
   document.getElementById('ft-y').value=years.includes(year)?year:(years[0]||'');
   filterTax();
 }
@@ -3129,10 +3135,11 @@ function taxRowHtml(r,m){
   const status=r.custId
     ?`<select class="ss" data-customer-id="${esc(r.custId)}" data-customer="${esc(r.customer)}" data-month="${m}" onchange="updTaxSt2(this.dataset.customerId,this.dataset.customer,this.dataset.month,this.value,this)">${opts}</select>`
     :'<span class="badge bg-amber">연결 확인 필요</span>';
+  const iss=r.issued&&r.issued.count?`<div style="margin-top:4px"><span class="badge bg-green">발행 확인(계산서 ${r.issued.count}건)</span>${r.issued.diff?` <span class="badge bg-amber">차이 ${fmt(r.issued.diff)}</span>`:''}<div style="font-size:11px;color:var(--text2)">${r.issued.list.map(x=>`${esc(x.approval_number)} · ${esc(x.taxKind)}${x.kind==='correction'?'(수정)':''} · ${fmt(x.gross)}${x.confirmations.length?` · 구매확인서 ${x.confirmations.map(esc).join(', ')}`:''}`).join('<br>')}</div></div>`:'';
   return `<tr><td><strong>${esc(r.customer)}</strong></td><td>${esc(r.mgr)}</td><td>${esc(r.taxType)}</td>
   <td style="text-align:right">${fmt(r.amt)}</td><td style="text-align:right">${fmt(r.supplyAmt)}</td><td style="text-align:right">${fmt(r.pendingAmt)}</td>
   <td style="font-size:11px">${r.reasons.length?r.reasons.map(esc).join('<br>'):'영세 기본값 적용'}</td>
-  <td style="font-size:11px">${r.invoices.map(esc).join(', ')}</td><td style="font-size:11px">${taxShipHtml(r,m)}</td><td>${status}</td></tr>`;
+  <td style="font-size:11px">${r.invoices.map(esc).join(', ')}</td><td style="font-size:11px">${taxShipHtml(r,m)}</td><td>${status}${iss}</td></tr>`;
 }
 function filterTax(){
   const rows=taxVisibleRows(),months=[...new Set(rows.map(r=>r.month))].sort().reverse();
@@ -3155,6 +3162,16 @@ function filterTax(){
     return `<div class="card" style="margin-bottom:10px"><div class="card-hd"><h3>${m} · ${monthRows.length}개 업체</h3><span>등록금액 ${fmt(monthRows.reduce((a,r)=>a+r.amt,0))}</span></div>
     <div class="tw"><table><thead><tr><th>거래처</th><th>담당자</th><th>현재 구분</th><th>등록금액</th><th>공급가액 집계분</th><th>확인 필요 금액</th><th>확인 사유</th><th>인보이스</th><th>출고월</th><th>상태</th></tr></thead><tbody>${monthRows.map(r=>taxRowHtml(r,m)).join('')}</tbody></table></div></div>`;
   }).join('')||'<div class="est">데이터 없음</div>';
+  const kpi=document.getElementById('tax-issued-kpi');
+  if(kpi){
+    const _ls=typeof _taxLedgerState==='undefined'?'error':_taxLedgerState.status;
+    if(_ls==='loading'||_ls==='idle')kpi.textContent='발급내역을 불러오는 중이에요.';
+    else if(_ls!=='ready'||_purchaseConfirmations===null)kpi.textContent='발급내역을 읽지 못했어요. 새로고침해 주세요.';
+    else{const shown=rows.filter(r=>r.issued?.count);kpi.textContent=`계산서 확인 ${shown.reduce((a,r)=>a+r.issued.count,0)}건 · 합계 ${fmt(shown.reduce((a,r)=>a+r.issued.gross,0))} (클로브 매출 계산서, 작성월 기준. 줄의 월은 발주월이라 출고월이 다르면 어긋날 수 있음)`;}
+  }
+  const um=document.getElementById('tax-unmatched'),yv=document.getElementById('ft-y')?.value,mv=document.getElementById('ft-m')?.value;
+  const ulist=(window._taxIssued?.unmatched||[]).filter(u=>!u.month||((!yv||u.month.slice(0,4)===yv)&&(!mv||u.month===mv)));
+  if(um)um.innerHTML=ulist.length?`<div class="card"><div class="card-hd"><h3>주문 줄에 연결되지 않은 계산서 ${ulist.length}건</h3></div><div class="tw"><table><thead><tr><th>작성월</th><th>거래처</th><th>승인번호</th><th>구분</th><th>합계</th><th>구매확인서</th></tr></thead><tbody>${ulist.map(u=>`<tr><td>${esc(u.month||u.written_date||'-')}</td><td>${esc(_customers.find(c=>c.id===u.customer_id)?.name||'-')}</td><td>${esc(u.approval_number)}</td><td>${esc(u.taxKind)}</td><td style="text-align:right">${fmt(u.gross)}</td><td>${u.confirmations.map(esc).join(', ')}</td></tr>`).join('')}</tbody></table></div></div>`:'';
 }
 async function updTaxSt2(custId,name,month,val,el){
   const before=_taxRecords.find(r=>r.customer_id===custId&&r.month===month)||null;
@@ -3163,8 +3180,8 @@ async function updTaxSt2(custId,name,month,val,el){
 }
 function exportTax(){
   const rows=taxVisibleRows();
-  const data=[['발주월','거래처','담당자','현재 구분','등록금액','공급가액 집계분','확인 필요 금액','확인 사유','상태','출고월'],
-    ...rows.map(r=>[r.month,r.customer,r.mgr,r.taxType,r.amt,r.supplyAmt,r.pendingAmt,r.reasons.join(' / '),r.taxStatus,taxShipMonths(r).join(', ')])];
+  const data=[['발주월','거래처','담당자','현재 구분','등록금액','공급가액 집계분','확인 필요 금액','확인 사유','상태','출고월','계산서 승인번호','계산서 합계','계산서 차이','구매확인서'],
+    ...rows.map(r=>[r.month,r.customer,r.mgr,r.taxType,r.amt,r.supplyAmt,r.pendingAmt,r.reasons.join(' / '),r.taxStatus,taxShipMonths(r).join(', '),r.issued?.list.map(x=>x.approval_number).join(', ')||'',r.issued?.count?r.issued.gross:'',r.issued?.diff??'',r.issued?.list.flatMap(x=>x.confirmations).join(', ')||''])];
   const ws=XLSX.utils.aoa_to_sheet(data),wb=XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb,ws,'주문기준_세금검토');
   xlsxDownload(wb,`Entropy_세금검토_${today().replace(/-/g,'')}.xlsx`);
