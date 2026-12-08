@@ -196,6 +196,12 @@ test('무신사 MFS 보완: 내보낸 엑셀을 읽어 이지어드민에 없는
  assert.ok(!JSON.stringify(lines).includes('홍길동'),'주문자 이름은 넣지 않음');
  assert.equal(X.mergeLines([...lines,{...lines[0],sale_amount:1}]).find(l=>l.line_id==='400000001').sale_amount,1,'같은 일련번호는 뒤 값');
  assert.throws(()=>X.parseArgs(['naver','a.xls']),/사용/);
+ // 모란디파크 스토어 주문내역(물류 유형 '파트너')은 musinsa-morandi로만 읽는다
+ const partner=rows.filter((r,i)=>i!==3).map(r=>({...r,'물류 유형':'파트너'}));
+ assert.equal(X.buildMusinsaMfs(partner).errors.length,4,'MFS로는 안 읽힘');
+ assert.deepEqual(X.SOURCES['musinsa-morandi'].build(partner).lines.map(l=>l.sale_amount),[36000,16000,18000,12000]);
+ assert.equal(X.SOURCES['musinsa-morandi'].seller,'EXT_MUSINSA_MORANDI');
+ assert.equal(X.parseArgs(['musinsa-morandi','a.xls']).source,'musinsa-morandi');
  const d=await db();
  try{
   await d.query('insert into erp.b2c_sync_keys(key_hash) values($1)',[hash]);
