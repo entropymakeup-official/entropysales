@@ -507,7 +507,7 @@ test('대시보드: 첫 화면은 주소에 logistics가 있으면 물류 요청
  const app=fs.readFileSync(path.join(__dirname,'../app.js'),'utf8');
  const start=app.indexOf('function goStartPage(){'),end=app.indexOf('\n}\n',start)+3;
  const run=id=>{const log=[];const c={go:p=>log.push('go:'+p),globalThis:{logistics:{takeUrlRequest:()=>id,openRequest:x=>log.push('open:'+x)}}};vm.createContext(c);vm.runInContext(app.slice(start,end)+';goStartPage();',c);return log;};
- assert.deepEqual(run(null),['go:dash']);
+ assert.deepEqual(run(null),['go:overview']);
  assert.deepEqual(run(''),['go:logistics']);
  assert.deepEqual(run('r1'),['go:logistics','open:r1']);
 });

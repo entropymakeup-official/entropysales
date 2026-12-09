@@ -19,7 +19,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
-<link rel="stylesheet" href="style.css?v=20261109-consign-4"/>
+<link rel="stylesheet" href="style.css?v=20261209-region-2"/>
 <link rel="stylesheet" href="request-editor.css?v=20260929-1">
 <script src="request-editor.js?v=20261207-provisional-1" defer></script>
 </head>
@@ -91,42 +91,51 @@
         </button>
       </div>
     </div>
-    <div class="ns">메인</div>
-    <div class="ni active" onclick="go('dash')" id="nav-dash"><i class="ti ti-layout-dashboard"></i>대시보드</div>
-    <div class="ni" onclick="go('custanalysis')" id="nav-custanalysis"><i class="ti ti-chart-donut"></i>업체별 분석</div>
-    <div class="ns">영업</div>
-    <div class="ni" onclick="go('invoices')" id="nav-invoices"><i class="ti ti-file-invoice"></i>인보이스</div>
-    <div class="ni" onclick="go('raw')" id="nav-raw"><i class="ti ti-table"></i>RAW 데이터</div>
-    <div class="ns">분석</div>
-    <div class="ni" onclick="go('monthly')" id="nav-monthly"><i class="ti ti-chart-bar"></i>월별 현황</div>
+    <div class="ni active" onclick="go('overview')" id="nav-overview"><i class="ti ti-layout-dashboard"></i>대시보드 <span style="margin-left:auto;font-size:9px;opacity:.6">영업 전체</span></div>
+    <!-- 국내/해외 전환: 고른 쪽 메뉴(data-region)만 보인다. 그 안에서 B2B·B2C로 나뉜다.
+         주문·인보이스·거래처별 분석·월별 매출은 양쪽에 있고, 거래처 마스터 국가로 고른 쪽 주문만 보여 준다. -->
+    <div class="region-switch" role="group" aria-label="국내·해외 메뉴 전환">
+      <button type="button" data-region-btn="kr" onclick="setNavRegion('kr',{user:true})">국내</button>
+      <button type="button" data-region-btn="global" onclick="setNavRegion('global',{user:true})">해외</button>
+    </div>
+    <div class="ns" data-region="kr">국내 B2B</div>
+    <div class="ni" data-region="kr" onclick="go('dash','kr')" id="nav-dash-kr"><i class="ti ti-chart-pie"></i>B2B 대시보드</div>
+    <div class="ni" data-region="kr" onclick="go('invoices','kr')" id="nav-invoices-kr"><i class="ti ti-file-invoice"></i>주문·인보이스</div>
+    <div class="ni" data-region="kr" onclick="go('custanalysis','kr')" id="nav-custanalysis-kr"><i class="ti ti-chart-donut"></i>거래처별 분석</div>
+    <div class="ni" data-region="kr" onclick="go('monthly','kr')" id="nav-monthly-kr"><i class="ti ti-chart-bar"></i>월별 매출</div>
+    <div class="ni" data-region="kr" onclick="go('tax')" id="nav-tax"><i class="ti ti-receipt-2"></i>세금계산서</div>
+    <div class="ni" data-region="kr" onclick="go('consign')" id="nav-consign"><i class="ti ti-building-store"></i>면세점 정산</div>
+    <div class="ns" data-region="kr">국내 B2C</div>
+    <div class="ni" data-region="kr" onclick="go('kr-b2c')" id="nav-kr-b2c"><i class="ti ti-shopping-cart"></i>B2C 매출 실적</div>
+    <div class="ns" data-region="global">해외 B2B</div>
+    <div class="ni" data-region="global" onclick="go('dash','global')" id="nav-dash-global"><i class="ti ti-chart-pie"></i>B2B 대시보드</div>
+    <div class="ni" data-region="global" onclick="go('invoices','global')" id="nav-invoices-global"><i class="ti ti-file-invoice"></i>주문·인보이스</div>
+    <div class="ni" data-region="global" onclick="go('custanalysis','global')" id="nav-custanalysis-global"><i class="ti ti-chart-donut"></i>거래처별 분석</div>
+    <div class="ni" data-region="global" onclick="go('monthly','global')" id="nav-monthly-global"><i class="ti ti-chart-bar"></i>월별 매출</div>
+    <div class="ns" data-region="global">해외 B2C</div>
+    <div class="ni" data-region="global" onclick="go('b2c-amazon')" id="nav-b2c-amazon"><i class="ti ti-brand-amazon"></i>Amazon</div>
+    <div class="ni" data-region="global" onclick="go('b2c-tiktok')" id="nav-b2c-tiktok"><i class="ti ti-brand-tiktok"></i>TikTok Shop</div>
+    <div class="ni" data-region="global" onclick="go('b2c-shopify')" id="nav-b2c-shopify"><i class="ti ti-shopping-bag"></i>Shopify</div>
+    <div class="ns">주문 데이터</div>
+    <div class="ni" onclick="go('raw')" id="nav-raw"><i class="ti ti-table"></i>주문 품목 RAW</div>
     <!-- Temporarily hidden; preserve functionality. See DEFERRED-MENUS.md. -->
     <div class="ni" hidden style="display:none" onclick="go('forecast')" id="nav-forecast"><i class="ti ti-trending-up"></i>재고 포캐스팅</div>
     <div class="ni" hidden style="display:none" onclick="go('inventory')" id="nav-inventory"><i class="ti ti-building-warehouse"></i>실시간 재고</div>
     <div class="ni" hidden style="display:none" onclick="go('productanalysis')" id="nav-productanalysis"><i class="ti ti-package"></i>제품별 분석</div>
-    <div class="ns">국내 B2C</div>
-    <div class="ni" onclick="go('kr-b2c')" id="nav-kr-b2c"><i class="ti ti-shopping-cart"></i>관리 실적</div>
-    <div class="ns">글로벌 B2C</div>
-    <div class="ni" onclick="go('b2c-amazon')" id="nav-b2c-amazon"><i class="ti ti-brand-amazon"></i>Amazon</div>
-    <div class="ni" onclick="go('b2c-tiktok')" id="nav-b2c-tiktok"><i class="ti ti-brand-tiktok"></i>TikTok Shop</div>
-    <div class="ni" onclick="go('b2c-shopify')" id="nav-b2c-shopify"><i class="ti ti-shopping-bag"></i>Shopify</div>
-    <div class="ns">정산</div>
-    <div class="ni" onclick="go('tax')" id="nav-tax"><i class="ti ti-receipt-2"></i>세금계산서</div>
-    <div class="ni" onclick="go('consign')" id="nav-consign"><i class="ti ti-building-store"></i>면세점 정산</div>
     <div class="ns">업무</div>
     <div class="ni" onclick="go('tasks')" id="nav-tasks"><i class="ti ti-list-check"></i>업무 목록</div>
     <div class="ni" onclick="go('logistics')" id="nav-logistics"><i class="ti ti-truck"></i>물류 요청</div>
-    <div class="ni" onclick="go('support')" id="nav-support"><i class="ti ti-briefcase"></i>경영지원</div>
-    <div class="ns">거래처</div>
-    <div class="ni" onclick="go('customers')" id="nav-customers"><i class="ti ti-building-store"></i>거래처 마스터</div>
+    <div class="ni" onclick="go('support')" id="nav-support"><i class="ti ti-briefcase"></i>경영지원 요청</div>
+    <div class="ns">거래처·제품</div>
+    <div class="ni" onclick="go('customers')" id="nav-customers"><i class="ti ti-address-book"></i>거래처 마스터</div>
     <div class="ni" onclick="go('contracts')" id="nav-contracts"><i class="ti ti-file-text"></i>계약서</div>
+    <div class="ni" onclick="go('productmaster')" id="nav-productmaster"><i class="ti ti-box"></i>제품 마스터 <span style="margin-left:auto;font-size:9px;opacity:.6">원가·구성품</span></div>
+    <div class="ni" onclick="go('products')" id="nav-products"><i class="ti ti-tag"></i>주문용 제품 목록</div>
     <div class="ns" hidden style="display:none">일정</div>
     <div class="ni" hidden style="display:none" onclick="go('calendar')" id="nav-calendar"><i class="ti ti-calendar"></i>달력</div>
-    <div class="ns">제품</div>
-    <div class="ni" onclick="go('productmaster')" id="nav-productmaster"><i class="ti ti-box"></i>제품 마스터 <span style="margin-left:auto;font-size:9px;opacity:.6">조회</span></div>
-    <div class="ni" onclick="go('products')" id="nav-products"><i class="ti ti-box"></i>제품 목록</div>
-    <div class="ns">서류</div>
+    <div class="ns">서류·승인</div>
+    <div class="ni" onclick="go('docs')" id="nav-docs"><i class="ti ti-folder"></i>거래처 서류</div>
     <a class="ni" href="admin.html"><i class="ti ti-checklist"></i>변경 요청 · 관리자 승인</a>
-    <div class="ni" onclick="go('docs')" id="nav-docs"><i class="ti ti-folder"></i>서류 관리</div>
     <div class="ns" hidden style="display:none">설정</div>
   </div>
   <div class="main">
@@ -688,11 +697,11 @@
 <script src="drive-documents.js?v=20261103-new-invoice-docs-1"></script>
 <script src="invoice-amounts.js?v=20261027-ship-mode-1"></script>
 <script src="customer-prices.js?v=20261123-customer-retail-1"></script>
-<script src="dashboard-model.js?v=20261207-provisional-1"></script>
+<script src="dashboard-model.js?v=20261209-region-1"></script>
 <script src="tax-ledger.js?v=20261002-tax-ledger-1"></script>
 <script src="tax-issuance.js?v=20261127-tax-issuance-1"></script>
 <script src="consignment-settlement.js?v=20261207-provisional-1"></script>
-<script src="dashboard-ui.js?v=20261207-provisional-1"></script>
+<script src="dashboard-ui.js?v=20261209-region-1"></script>
 <script src="sheet-sync-status.js?v=20260911-evidence-amount-1"></script>
 <script src="inventory-history.js?v=20260911-evidence-amount-1"></script>
 <script src="inventory-monthly.js?v=20260911-evidence-amount-1"></script>
@@ -711,9 +720,10 @@
 <script src="us-b2c.js?v=20261202-b2c-tabs-1"></script>
 <script src="kr-b2c-model.js?v=20261208-kr-b2c-morandi"></script>
 <script src="kr-b2c.js?v=20261208-kr-b2c-groupbuy"></script>
+<script src="sales-overview.js?v=20261209-overview-2"></script>
 <link rel="stylesheet" href="product-master.css?v=20260929-2">
 <script src="product-master.js?v=20260929-2"></script>
-  <script src="app.js?v=d9dc750367f0"></script>
+  <script src="app.js?v=5c617fcf8056"></script>
 <script>globalThis.productMaster=ProductMaster.mount({document,client:sb});</script>
 <script>globalThis.teamTasks=TeamTasks.mount({document,sb,onMessage:message=>toast(message),collectorUrl:'https://claude.ai/artifact/2gimm24MrCNiNVf8cFXLss',routineUrl:'team-tasks-routine.txt?v=20261020-team-tasks-14'});</script>
 <script>globalThis.logistics=LogisticsPage.mountTab({document,client:sb,onMessage:m=>toast(m),pageUrl:'logistics.html'});</script>

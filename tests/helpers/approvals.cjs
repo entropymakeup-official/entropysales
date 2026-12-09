@@ -12,7 +12,7 @@ function code(name){
 function harness({response={data:{id:'request-1',status:'pending'}},execute,reason='정정 사유',confirm=true}={}){
  const calls=[],notices=[],closed=[],downloads=[],elements={};
  const element=id=>elements[id]||(elements[id]={value:'',textContent:'저장',innerHTML:'',disabled:false,dataset:{},style:{},classList:{contains:()=>true},setAttribute(){},querySelector:()=>null,querySelectorAll:()=>[]});
- const ctx={crypto:require('node:crypto').webcrypto,TextEncoder,URL,setTimeout:fn=>fn(),clearTimeout,console,
+ const ctx={regionInvoices:()=>ctx._invoices,crypto:require('node:crypto').webcrypto,TextEncoder,URL,setTimeout:fn=>fn(),clearTimeout,console,
  _invoices:[{id:'inv-a',no:'OLD',customer:'Demo',status:'Ordered',pay_date:null,ship_status:'준비중',note:'before'}],_items:[{id:'item-a',invoice_id:'inv-a',name:'Old',qty:1,price:10}],_customers:[],_products:[],_taxRecords:[],_stocks:[],_docs:[],_schedules:[],_pd:[],
  _savingInv:false,_editInvBefore:null,_savingRaw:false,_savingRawUpload:false,_editInv:null,_editProd:null,_editCust:null,_editStock:null,_editDoc:null,
  window:{},document:{getElementById:element,querySelectorAll:()=>[],querySelector:()=>null,removeEventListener(){},activeElement:null},
