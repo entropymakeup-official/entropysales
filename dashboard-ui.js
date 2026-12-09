@@ -1,4 +1,13 @@
 let _dashPeriod=null, _dashSnapshot=null;
+// B2B 대시보드의 국내/해외 범위. null이면 전체 B2B 주문(연간 목표 카드 포함). 'kr'·'global'이면 그쪽 거래처 주문만 집계하고,
+// 해외에서는 국내 업무인 세금계산서·면세점 정산 카드를 뺀다. 기준은 DashboardModel.customerRegion.
+let _dashRegion=null;
+function dashboardInvoices(){return DashboardModel.invoicesInRegion(_invoices,_customers,_dashRegion);}
+function setDashboardRegion(region){
+  _dashRegion=region||null;
+  // 다른 쪽 거래처를 고른 채 전환하면 빈 화면이 되므로 거래처 선택을 푼다.
+  if(_dashPeriod?.customer&&_dashRegion&&DashboardModel.customerRegion(_customers,_dashPeriod.customer)!==_dashRegion)_dashPeriod={..._dashPeriod,customer:''};
+}
 let _taxLedgerState={status:'idle',rows:[]},_taxLedgerGeneration=0;
 function resetDashboardTaxLedger(){
   _taxLedgerGeneration++;
@@ -69,7 +78,7 @@ function dashboardPeriod(){
 }
 function dashboardControls(summary){
   const period=dashboardPeriod();
-  const customers=[...new Set([..._customers.map(c=>c.name),..._invoices.map(v=>v.customer),period.customer].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ko'));
+  const customers=[...new Set([..._customers.map(c=>c.name),..._invoices.map(v=>v.customer),period.customer].filter(Boolean))].filter(n=>!_dashRegion||n===period.customer||DashboardModel.customerRegion(_customers,n)===_dashRegion).sort((a,b)=>a.localeCompare(b,'ko'));
   const years=[...new Set([today().slice(0,4),period.start.slice(0,4),...dashboardDateRows().map(v=>(v.order_date||'').slice(0,4)).filter(v=>/^\d{4}$/.test(v))])].sort().reverse();
   return `<section class="card dash-filters" aria-label="대시보드 조회 기간">
     <form onsubmit="event.preventDefault();applyDashboardPeriod()">
