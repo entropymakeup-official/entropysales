@@ -71,22 +71,23 @@ if(isNode){module.exports=api;return;}
 root.SalesOverview=api;
 
 // 브라우저: 연도별로 B2C 자료를 한 번 읽어 두고, B2B는 메모리의 주문으로 바로 계산한다.
+// app.js의 _invoices·_items·_customers(let)와 sb(const)는 globalThis 속성이 아니므로 이름으로 직접 읽는다.
 let year=null,cache={},epoch=0;
 function years(){
-  const ys=new Set([root.today().slice(0,4),...root._invoices.map(v=>(v.order_date||'').slice(0,4)).filter(y=>/^\d{4}$/.test(y))]);
+  const ys=new Set([today().slice(0,4),..._invoices.map(v=>(v.order_date||'').slice(0,4)).filter(y=>/^\d{4}$/.test(y))]);
   return [...ys].sort().reverse();
 }
 function paint(){
   const el=root.document.getElementById('content');
   if(!el||!root.document.getElementById('sales-overview'))return;
   const c=cache[year]||{};
-  const s=summarize({invoices:root._invoices,items:root._items,customers:root._customers,year,krData:c.kr,usData:c.us});
+  const s=summarize({invoices:_invoices,items:_items,customers:_customers,year,krData:c.kr,usData:c.us});
   el.innerHTML=`<div id="sales-overview">${render(s,{years:years(),loading:c.loading,error:c.error})}</div>`;
 }
 async function load(y){
   const my=epoch;cache[y]={loading:true};
-  const end=y+'-12-31'<root.today()?y+'-12-31':root.today();
-  const rpc=async(name)=>{const {data,error}=await root.sb.rpc(name,{p_start:y+'-01-01',p_end:end<y+'-01-01'?y+'-01-01':end});if(error)throw error;return data;};
+  const end=y+'-12-31'<today()?y+'-12-31':today();
+  const rpc=async(name)=>{const {data,error}=await sb.rpc(name,{p_start:y+'-01-01',p_end:end<y+'-01-01'?y+'-01-01':end});if(error)throw error;return data;};
   const [kr,us]=await Promise.allSettled([rpc('get_kr_b2c_sales'),rpc('get_us_b2c_sales')]);
   if(my!==epoch)return;
   const errs=[kr.status==='rejected'?'국내 B2C':'',us.status==='rejected'?'해외 B2C':''].filter(Boolean);
@@ -95,7 +96,7 @@ async function load(y){
 }
 root.renderSalesOverview=function(){
   root.document.getElementById('topbar-actions').innerHTML='';
-  if(!year)year=root.today().slice(0,4);
+  if(!year)year=today().slice(0,4);
   root.document.getElementById('content').innerHTML='<div id="sales-overview"></div>';
   if(!cache[year]||cache[year].error)load(year);
   paint();

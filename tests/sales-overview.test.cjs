@@ -36,3 +36,25 @@ test('영업 전체: 2026년에만 B2B 연간 목표 달성률을 보여 준다'
   assert.ok(O.summarize({invoices,items,customers,year:'2026'}).goal);
   assert.equal(O.summarize({invoices,items,customers,year:'2025'}).goal,null);
 });
+
+test('영업 전체 화면: 브라우저처럼 app.js의 let·const 전역(_invoices, sb)을 이름으로 읽어 그린다',async()=>{
+  const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+  const read=f=>fs.readFileSync(path.join(__dirname,'..',f),'utf8');
+  const nodes={content:{innerHTML:''},'topbar-actions':{innerHTML:''}};
+  const calls=[];
+  const c={document:{getElementById:id=>id==='sales-overview'?(nodes.content.innerHTML.includes('sales-overview')?{}:null):nodes[id]||null},console};
+  vm.createContext(c);
+  for(const f of ['invoice-amounts.js','dashboard-model.js','kr-b2c-model.js','us-b2c-model.js'])vm.runInContext(read(f),c);
+  // app.js처럼 별도 스크립트에서 let·const·function으로 선언한다(globalThis 속성이 아님).
+  vm.runInContext(`let _invoices=${JSON.stringify(invoices)},_items=${JSON.stringify(items)},_customers=${JSON.stringify(customers)};
+    const sb={rpc:async(name,args)=>{__calls.push(name);return {data:null,error:{message:'테스트'}};}};
+    function today(){return '2026-06-30';}`,Object.assign(c,{__calls:calls}));
+  vm.runInContext(read('sales-overview.js'),c);
+  assert.equal(c._invoices,undefined,'let 전역은 globalThis 속성이 아니어야 이 테스트가 의미가 있다');
+  c.renderSalesOverview();
+  assert.match(nodes.content.innerHTML,/국내 B2B/);
+  assert.match(nodes.content.innerHTML,/₩1,000/);
+  await new Promise(r=>setImmediate(r));
+  assert.deepEqual(calls.sort(),['get_kr_b2c_sales','get_us_b2c_sales']);
+  assert.match(nodes.content.innerHTML,/자료를 불러오지 못했어요/);
+});
