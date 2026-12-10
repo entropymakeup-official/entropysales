@@ -36,3 +36,15 @@
 - 메뉴의 `data-region` 속성으로 보이기를 정한다. 다른 쪽 메뉴로 이동하면(대시보드의 면세점 정산 링크 등) 자동으로 그쪽으로 바뀐다. B2B 화면을 보던 중 전환 버튼을 누르면 같은 화면의 다른 쪽을 연다. 마지막 선택은 localStorage `navRegion`.
 - 이름 정리: 업체별 분석→거래처별 분석, 월별 현황→월별 매출, 인보이스→주문·인보이스, RAW 데이터→주문 품목 RAW, 관리 실적→B2C 매출 실적, 글로벌 B2C→해외 B2C, 경영지원→경영지원 요청, 제품 마스터(조회)→제품 마스터(원가·구성품), 제품 목록→주문용 제품 목록, 서류 관리→거래처 서류.
 - 검증: `tests/nav-region.test.cjs`, `tests/sales-overview.test.cjs`. 운영 로그인 화면 확인은 별도로 필요하다.
+
+## 영업 전체 대시보드 (2026-12-10)
+
+설계: `docs/superpowers/specs/2026-12-09-sales-overview-dashboard-design.md`, 계획: `docs/superpowers/plans/2026-12-09-sales-overview-dashboard.md`.
+
+- 위: 연도 선택, 카드 5개(원화 합계·국내 B2B·해외 B2B·국내 B2C·해외 B2C USD), 원화 월별 누적 그래프, 해외 B2C USD 채널별 누적 그래프. 목표 없음.
+- B2C 적재 기간 밖의 달은 0이 아니라 막대 없음, 툴팁과 원화 합계 카드에 '미적재·일부 미적재' 표시.
+- 아래: 오늘 기준 점검 11칸(B2B 미입금·출고 대기·증빙없음, B2C 적재 지연 3일 초과, 세금 기준 확인 필요, 가발주, 면세점 정산 확인 필요, 계약 갱신·만료 90일, 거래처 서류 만료 30일, 변경 요청 승인 대기, Google 시트 반영 오류). B2B 칸은 국내/해외로 나눠 이동.
+- B2C 적재 지연 칸은 자료를 읽지 못하면 '불러오지 못함'으로 보이고, 국내·해외 중 한쪽만 실패하면 실패한 쪽은 판정에서 뺀다. 면세점 정산 자료를 읽는 중이면 '불러오는 중'.
+- B2B 미입금 칸은 취소 주문을 뺀다(주문·인보이스 '미입금' 필터는 여전히 취소를 포함).
+- 계산 `sales-overview-model.js`, 화면 `sales-overview.js`, 이동 `openInvoices(region,preset)`(app.js). 운영 DB 변경 없음.
+- 검증: `tests/sales-overview-model.test.cjs`, `tests/sales-overview.test.cjs`, `tests/invoice-preset.test.cjs`. 운영 로그인 화면에서 카드 금액이 각 메뉴 화면 숫자와 같은지 직접 확인 필요.
