@@ -20,9 +20,9 @@ function renderPerformance(p,{years,loading,errors}){
   const krVal=kb?won(kb.total):loading.kr?'불러오는 중…':'—';
   const usVal=ub?UM.usd(ub.totalCents):loading.us?'불러오는 중…':'—';
   const krSub=errors.kr?retry('kr',errors.kr):kb?'주문일 기준 관리 실적 · B2C 매출 실적 →':'B2C 매출 실적 →';
+  const usGapSub=ub&&p.usGaps&&p.usGaps.length?'<br>일부 미적재: '+esc(p.usGaps.join(', ')):'';
   const usSub=errors.us?retry('us',errors.us):ub?ub.channels.map(c=>`${esc(c.label)} ${UM.usd(c.totalCents)}`).join(' · ')+usGapSub+' →':'Amazon →';
   const krwSub=['국내 B2B + 해외 B2B + 국내 B2C',p.krwTotalExcludesKrB2c?'(국내 B2C 제외)':'',p.gaps.length?'일부 미적재: '+esc(p.gaps.join(', ')):''].filter(Boolean).join('<br>');
-  const usGapSub=ub&&p.usGaps&&p.usGaps.length?'<br>일부 미적재: '+esc(p.usGaps.join(', ')):'';
   return `<section class="card dash-filters" aria-label="영업 전체 조회 연도">
     <form onsubmit="event.preventDefault()"><label>연도<select id="so-year" onchange="setSalesOverviewYear(this.value)">${years.map(y=>`<option ${y===p.year?'selected':''}>${esc(y)}</option>`).join('')}</select></label></form>
     <p class="dash-period-summary">${esc(p.year)}년 · B2B는 발주일 기준 등록금액(취소·가발주 제외), 국내/해외는 거래처 마스터 국가 기준. 국내 B2C는 주문일 기준 관리 실적(결산 매출 아님), 해외 B2C는 취소 제외 순매출(USD, 환산 안 함).</p>
@@ -93,7 +93,7 @@ const loaders={
     }
     return {status:'ready',requests,isAdmin};
   },
-  async drive(){await loadDriveDocs();if(_driveState!=='ready')throw new Error('drive');return {status:'ready'};},
+  async drive(){await loadDriveDocs();for(let i=0;i<10&&_driveState==='loading';i++)await new Promise(r=>setTimeout(r,300));if(_driveState!=='ready')throw new Error('drive');return {status:'ready'};},
   async sheet(){return rpc('get_invoice_sheet_status');}
 };
 async function loadSrc(key){

@@ -27,6 +27,17 @@ test('실적: 읽는 중·오류 표시와 다시 시도',()=>{
   assert.match(html,/onkeydown="event\.stopPropagation\(\)"/);
 });
 
+test('실적: 해외 B2C 자료가 있으면 USD 합계와 미국 일부 미적재를 해외 카드에만 보인다',()=>{
+  const usData={coverage:[{channel:'AMAZON',start:'2026-01-01',end:'2026-06-30'},{channel:'TIKTOK',start:'2026-01-01',end:'2026-04-15'},{channel:'SHOPIFY',start:'2026-01-01',end:'2026-06-30'}],
+    daily:[{d:'2026-03-01',ch:'AMAZON',rev:'10.50'},{d:'2026-03-02',ch:'TIKTOK',rev:'2.25'}]};
+  const p=M.performance({invoices,items,customers,year:'2026',today:'2026-06-30',krData:null,usData});
+  const html=V.renderPerformance(p,{years:['2026'],loading:{kr:false,us:false},errors:{}});
+  const us=html.split('해외 B2C (USD)')[1];
+  assert.match(us,/\$12\.75/);assert.match(us,/일부 미적재: TikTok Shop/);
+  const krw=html.split('원화 합계')[1].split('국내 B2B')[0];
+  assert.doesNotMatch(krw,/TikTok|Shopify/);
+});
+
 test('점검: 칸 상태별 표시와 이동',()=>{
   const list=M.checks({invoices,items,customers,today:'2026-06-30',shipMissingEvidence:()=>false,b2c:null,consign:{status:'error'},contracts:{status:'ready',rows:[]},docs:[],approvals:{status:'denied'},sheet:null,drive:{status:'ready'}});
   const html=V.renderChecks(list);
