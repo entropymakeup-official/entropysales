@@ -1,107 +1,149 @@
-// 맨 위 '대시보드 · 영업 전체' 임시 화면 (2026-12-09).
-// 국내 B2B·해외 B2B·국내 B2C·해외 B2C 네 영역의 연간 합계만 보여 준다. 새 영업 전체 대시보드는 다음 작업에서 다시 설계한다.
-// 원화 합계 = 국내 B2B + 해외 B2B + 국내 B2C. 해외 B2C는 달러라 환산하지 않고 따로 보여 준다(사용자 결정).
+// 사이드바 맨 위 '대시보드 · 영업 전체'. 위: 고른 연도의 영역별 월 실적, 아래: 지금 기준 점검 11칸.
+// 계산은 sales-overview-model.js, 이 파일은 자료 읽기·화면·그래프만 한다.
+// 설계: docs/superpowers/specs/2026-12-09-sales-overview-dashboard-design.md
 (function(root){
 'use strict';
 const isNode=typeof module==='object'&&module.exports;
-const DM=isNode?require('./dashboard-model.js'):root.DashboardModel;
-const KM=isNode?require('./kr-b2c-model.js'):root.KrB2cModel;
+const M=isNode?require('./sales-overview-model.js'):root.SalesOverviewModel;
 const UM=isNode?require('./us-b2c-model.js'):root.UsB2cModel;
-const B2B_GOAL_2026=5000000000;
-
-// B2B: 대시보드와 같은 기준(발주일, 취소·가발주 제외, 등록금액). 국내/해외는 거래처 마스터 국가로 나눈다.
-function b2b(invoices,items,customers,year){
-  const period={start:year+'-01-01',end:year+'-12-31'};
-  const kr=DM.summarizeSupply(DM.invoicesInRegion(invoices,customers,'kr'),items,period,customers);
-  const global=DM.summarizeSupply(DM.invoicesInRegion(invoices,customers,'global'),items,period,customers);
-  const all=DM.summarizeSupply(invoices,items,period,customers);
-  return {kr,global,all};
-}
-// 국내 B2C: B2C 매출 실적 화면과 같은 기준(합계 판매처의 주문일 기준 관리 실적).
-function krB2c(data){
-  if(!data)return null;
-  const s=KM.summarize(data,'ALL','month');
-  return {rev:s.total.rev,covered:s.covered,coverageStart:s.coverageStart,coverageEnd:s.coverageEnd};
-}
-// 해외 B2C: 채널마다 적재된 날짜의 순매출(USD 센트)을 더한다. 조회 기간을 다 덮지 않은 채널도 적재된 만큼 더하고 적재 기간을 함께 보여 준다.
-function usB2c(data){
-  if(!data)return null;
-  const s=UM.summarize(data,'ALL','month');
-  const channels=s.cards.map(c=>({label:c.label,revCents:c.metrics.revCents,covered:c.covered,coverageStart:c.coverageStart,coverageEnd:c.coverageEnd}));
-  return {revCents:channels.reduce((a,c)=>a+c.revCents,0),channels};
-}
-function summarize({invoices,items,customers,year,krData,usData}){
-  const b=b2b(invoices,items,customers,year),kb=krB2c(krData),ub=usB2c(usData);
-  const krwTotal=b.kr.recordedRevenue+b.global.recordedRevenue+(kb?kb.rev:0);
-  const goal=year==='2026'?{goal:B2B_GOAL_2026,progress:b.all.revenue/B2B_GOAL_2026*100,pending:b.all.pendingCount}:null;
-  return {year,b2b:b,krB2c:kb,usB2c:ub,krwTotal,goal};
-}
-
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const won=n=>'₩'+Math.round(Number(n)||0).toLocaleString('ko-KR');
-function card(label,value,sub,go){
-  const attrs=go?` role="button" tabindex="0" style="cursor:pointer" onclick="${go}" onkeydown="if(event.key==='Enter')${go}"`:'';
-  return `<div class="kpi"${attrs}><div class="lbl">${label}</div><div class="val">${value}</div><div class="sub">${sub}</div></div>`;
+const STATUS_LABEL={none:'미적재',partial:'일부 미적재'};
+
+function card(label,value,sub,onclick){
+  const a=onclick?` role="button" tabindex="0" style="cursor:pointer" onclick="${onclick}" onkeydown="if(event.key==='Enter'){${onclick}}"`:'';
+  return `<div class="kpi"${a}><div class="lbl">${label}</div><div class="val">${value}</div><div class="sub">${sub}</div></div>`;
 }
-function coverageText(c){return c.coverageStart?`적재 ${esc(c.coverageStart)} ~ ${esc(c.coverageEnd)}`:'적재 자료 없음';}
-function render(s,{years,loading,error}){
-  const kb=s.krB2c,ub=s.usB2c;
-  const krB2cVal=kb?won(kb.rev):(loading?'불러오는 중…':'—');
-  const usVal=ub?UM.usd(ub.revCents):(loading?'불러오는 중…':'—');
+function retry(key,msg){return `<span class="so-error">${esc(msg)} <button type="button" class="btn" onclick="retrySalesOverview('${key}')">다시 시도</button></span>`;}
+function renderPerformance(p,{years,loading,errors}){
+  const kb=p.krB2c,ub=p.usB2c;
+  const krVal=kb?won(kb.total):loading.kr?'불러오는 중…':'—';
+  const usVal=ub?UM.usd(ub.totalCents):loading.us?'불러오는 중…':'—';
+  const krSub=errors.kr?retry('kr',errors.kr):kb?'주문일 기준 관리 실적 · B2C 매출 실적 →':'B2C 매출 실적 →';
+  const usSub=errors.us?retry('us',errors.us):ub?ub.channels.map(c=>`${esc(c.label)} ${UM.usd(c.totalCents)}`).join(' · ')+' →':'Amazon →';
+  const krwSub=['국내 B2B + 해외 B2B + 국내 B2C',p.krwTotalExcludesKrB2c?'(국내 B2C 제외)':'',p.gaps.length?'일부 미적재: '+esc(p.gaps.join(', ')):''].filter(Boolean).join('<br>');
   return `<section class="card dash-filters" aria-label="영업 전체 조회 연도">
-    <form onsubmit="event.preventDefault()"><label>연도<select id="ov-year" onchange="setSalesOverviewYear(this.value)">${years.map(y=>`<option ${y===s.year?'selected':''}>${esc(y)}</option>`).join('')}</select></label></form>
-    <p class="dash-period-summary">${esc(s.year)}-01-01 ~ ${esc(s.year)}-12-31 · 임시 화면: 네 영역 합계만 보여 줘요. 상세는 각 카드를 눌러 해당 메뉴에서 보세요.</p>
-    ${error?`<p class="dash-tax-warning" role="alert">${esc(error)}</p>`:''}
+    <form onsubmit="event.preventDefault()"><label>연도<select id="so-year" onchange="setSalesOverviewYear(this.value)">${years.map(y=>`<option ${y===p.year?'selected':''}>${esc(y)}</option>`).join('')}</select></label></form>
+    <p class="dash-period-summary">${esc(p.year)}년 · B2B는 발주일 기준 등록금액(취소·가발주 제외), 국내/해외는 거래처 마스터 국가 기준. 국내 B2C는 주문일 기준 관리 실적(결산 매출 아님), 해외 B2C는 취소 제외 순매출(USD, 환산 안 함).</p>
   </section>
-  <div class="kpi-grid dash-overview">
-    ${card('원화 합계',won(s.krwTotal),'국내 B2B + 해외 B2B + 국내 B2C'+(kb?'':' (국내 B2C 제외)'))}
-    ${s.goal?card('2026년 B2B 연간 목표',won(s.goal.goal),`B2B 공급가액 집계분 기준 ${s.goal.progress.toFixed(2)}%${s.goal.pending?' (잠정)':''}`):''}
+  <section aria-label="영업 실적">
+  <div class="kpi-grid" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr))">
+    ${card('원화 합계',won(p.krwTotal),krwSub)}
+    ${card('국내 B2B',won(p.krB2b.total),'등록금액 · B2B 대시보드 →',"go('dash','kr')")}
+    ${card('해외 B2B',won(p.globalB2b.total),'등록금액 · B2B 대시보드 →',"go('dash','global')")}
+    ${card('국내 B2C',krVal,krSub,"go('kr-b2c')")}
+    ${card('해외 B2C (USD)',usVal,usSub,"go('b2c-amazon')")}
   </div>
-  <div class="kpi-grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
-    ${card('국내 B2B',won(s.b2b.kr.recordedRevenue),`등록금액 · 주문 ${s.b2b.kr.rows.length}건 · 국내 B2B 대시보드 →`,"go('dash','kr')")}
-    ${card('해외 B2B',won(s.b2b.global.recordedRevenue),`등록금액 · 주문 ${s.b2b.global.rows.length}건 · 해외 B2B 대시보드 →`,"go('dash','global')")}
-    ${card('국내 B2C',krB2cVal,kb?`주문일 기준 관리 실적 · ${coverageText(kb)}${kb.covered?'':' (기간 일부 미적재)'} →`:'B2C 매출 실적 →',"go('kr-b2c')")}
-    ${card('해외 B2C (USD, 환산 안 함)',usVal,ub?ub.channels.map(c=>`${esc(c.label)} ${UM.usd(c.revCents)}${c.covered?'':` (${coverageText(c)})`}`).join(' · ')+' →':'Amazon →',"go('b2c-amazon')")}
-  </div>
-  <p class="dash-basis">B2B는 발주일 기준 취소·가발주 제외 등록금액(세금 기준 확인 필요 금액 포함)이고, 국내/해외는 거래처 마스터 국가(South Korea=국내)로 나눠요. 국내 B2C는 이지어드민 주문일 기준 관리 실적(결산 매출 아님), 해외 B2C는 취소 제외 품목 순매출(USD)이에요. 해외 B2C는 원화 합계에 넣지 않아요.</p>`;
+  <div class="card"><div class="card-hd"><h3>월별 매출 — 원화, 영역별 누적</h3></div><div style="padding:10px;height:260px"><canvas id="so-krw-chart" role="img" aria-label="월별 원화 매출"></canvas></div></div>
+  <div class="card"><div class="card-hd"><h3>해외 B2C 월별 — USD, 채널별 누적</h3></div><div style="padding:10px;height:200px"><canvas id="so-usd-chart" role="img" aria-label="해외 B2C 월별 매출"></canvas></div></div>
+  </section>`;
 }
+function renderChecks(list){
+  const body=c=>{
+    if(c.state==='loading')return '<div class="val so-muted">불러오는 중…</div>';
+    if(c.state==='error')return `<div class="val so-muted">불러오지 못함</div>${retry(c.key,'')}`;
+    if(c.state==='denied')return '<div class="val so-muted">권한 없음</div>';
+    if(!c.count)return '<div class="val so-muted">없음</div>';
+    const split=c.split?`<div class="sub">${['kr','global'].filter(r=>c.split[r]).map(r=>`<a href="#" onclick="event.preventDefault();event.stopPropagation();openSalesOverviewCheck('${c.key}','${r}')">${r==='kr'?'국내':'해외'} ${c.split[r]}</a>`).join(' · ')}</div>`:'';
+    return `<div class="val">${c.count}건${c.amount!=null?` · ${won(c.amount)}`:''}</div>${split}${c.detail?`<div class="sub">${esc(c.detail)}</div>`:''}`;
+  };
+  const click=c=>c.split||c.state!=='alert'?'':` role="button" tabindex="0" onclick="openSalesOverviewCheck('${c.key}')" onkeydown="if(event.key==='Enter')openSalesOverviewCheck('${c.key}')"`;
+  return `<section aria-label="점검"><h3 class="dash-section-title">점검 <small>(오늘 기준)</small></h3>
+  <div class="so-checks">${list.map(c=>`<div class="kpi so-check so-${c.state}"${click(c)}><div class="lbl">${esc(c.label)}</div>${body(c)}</div>`).join('')}</div></section>`;
+}
+if(isNode){module.exports={renderPerformance,renderChecks};return;}
 
-const api={summarize,render,B2B_GOAL_2026};
-if(isNode){module.exports=api;return;}
-root.SalesOverview=api;
-
-// 브라우저: 연도별로 B2C 자료를 한 번 읽어 두고, B2B는 메모리의 주문으로 바로 계산한다.
-// app.js의 _invoices·_items·_customers(let)와 sb(const)는 globalThis 속성이 아니므로 이름으로 직접 읽는다.
-let year=null,cache={},epoch=0;
+// ── 브라우저 ──
+// app.js의 _invoices·_items·_customers·_docs(let), sb(const), dashboard-ui.js의 _consignmentState(let)는 globalThis 속성이 아니다.
+// 이름으로 직접 읽는다(PR #142에서 globalThis로 읽어 첫 화면이 깨졌던 실수). 최상위 function(go, today 등)도 이름으로 부른다.
+let year=null,epoch=0,perf={},src={},charts=[];
 function years(){
-  const ys=new Set([today().slice(0,4),..._invoices.map(v=>(v.order_date||'').slice(0,4)).filter(y=>/^\d{4}$/.test(y))]);
+  const ys=new Set([today().slice(0,4),..._invoices.map(v=>String(v.order_date||'').slice(0,4)).filter(y=>/^\d{4}$/.test(y))]);
   return [...ys].sort().reverse();
 }
+const active=()=>!!root.document.getElementById('sales-overview');
+async function rpc(name,args){const {data,error}=await sb.rpc(name,args);if(error)throw error;return data;}
+function yearRange(y){const end=y+'-12-31'<today()?y+'-12-31':today();return {p_start:y+'-01-01',p_end:end<y+'-01-01'?y+'-01-01':end};}
+// 실적 B2C 자료: 연도별 캐시
+async function loadPerf(kind,y){
+  const my=epoch,slot=perf[y]||(perf[y]={});
+  slot[kind]={loading:true};paint();
+  try{const data=await rpc(kind==='kr'?'get_kr_b2c_sales':'get_us_b2c_sales',yearRange(y));if(my!==epoch)return;slot[kind]={data};}
+  catch(e){if(my!==epoch)return;slot[kind]={error:(kind==='kr'?'국내 B2C':'해외 B2C')+' 자료를 불러오지 못했어요.'};}
+  paint();
+}
+// 점검 자료: 칸별
+const loaders={
+  async b2c(){const t=today();const [kr,us]=await Promise.all([rpc('get_kr_b2c_sales',{p_start:t,p_end:t}),rpc('get_us_b2c_sales',{p_start:t,p_end:t})]);return {kr:kr.coverage||[],us:us.coverage||[]};},
+  async consign(){await loadDashboardConsignment();return _consignmentState;},
+  async contracts(){let rows=[];for(let from=0;;from+=1000){const {data,error}=await sb.from('contracts').select('*').order('id').range(from,from+999);if(error)throw error;rows.push(...data);if(data.length<1000)return {status:'ready',rows};}},
+  async approvals(){
+    const requests=[];let isAdmin=false;
+    for(let offset=0;offset<2000;offset+=100){
+      const {data,error}=await sb.rpc('list_change_requests',{p_limit:100,p_offset:offset});
+      if(error){if(/권한|permission|denied|42501/i.test(error.message||error.code||''))return {status:'denied'};throw error;}
+      isAdmin=data.is_admin===true;requests.push(...data.requests);if(data.requests.length<100)break;
+    }
+    return {status:'ready',requests,isAdmin};
+  },
+  async sheet(){return rpc('get_invoice_sheet_status');}
+};
+async function loadSrc(key){
+  const my=epoch;src[key]=null;paint();
+  try{const v=await loaders[key]();if(my!==epoch)return;src[key]=v;}
+  catch(e){if(my!==epoch)return;src[key]={status:'error'};}
+  paint();
+}
 function paint(){
-  const el=root.document.getElementById('content');
-  if(!el||!root.document.getElementById('sales-overview'))return;
-  const c=cache[year]||{};
-  const s=summarize({invoices:_invoices,items:_items,customers:_customers,year,krData:c.kr,usData:c.us});
-  el.innerHTML=`<div id="sales-overview">${render(s,{years:years(),loading:c.loading,error:c.error})}</div>`;
+  if(!active())return;
+  const slot=perf[year]||{};
+  const p=M.performance({invoices:_invoices,items:_items,customers:_customers,year,today:today(),krData:slot.kr?.data||null,usData:slot.us?.data||null});
+  const list=M.checks({invoices:_invoices,items:_items,customers:_customers,today:today(),
+    shipMissingEvidence:v=>shipMissingEvidence(v),b2c:src.b2c??null,consign:src.consign??null,contracts:src.contracts??null,
+    docs:_docs,approvals:src.approvals??null,sheet:src.sheet??null});
+  root.document.getElementById('sales-overview').innerHTML=renderPerformance(p,{years:years(),loading:{kr:!!slot.kr?.loading,us:!!slot.us?.loading},errors:{kr:slot.kr?.error,us:slot.us?.error}})+renderChecks(list);
+  drawCharts(p);
 }
-async function load(y){
-  const my=epoch;cache[y]={loading:true};
-  const end=y+'-12-31'<today()?y+'-12-31':today();
-  const rpc=async(name)=>{const {data,error}=await sb.rpc(name,{p_start:y+'-01-01',p_end:end<y+'-01-01'?y+'-01-01':end});if(error)throw error;return data;};
-  const [kr,us]=await Promise.allSettled([rpc('get_kr_b2c_sales'),rpc('get_us_b2c_sales')]);
-  if(my!==epoch)return;
-  const errs=[kr.status==='rejected'?'국내 B2C':'',us.status==='rejected'?'해외 B2C':''].filter(Boolean);
-  cache[y]={loading:false,kr:kr.value||null,us:us.value||null,error:errs.length?errs.join('·')+' 자료를 불러오지 못했어요.':''};
-  if(y===year)paint();
+function drawCharts(p){
+  for(const c of charts)c.destroy();charts=[];
+  if(typeof root.Chart!=='function')return;
+  const labels=p.months.map(m=>+m.slice(5)+'월');
+  const krw=root.document.getElementById('so-krw-chart');
+  const kbStatus=m=>p.krB2c?.status[m];
+  if(krw)charts.push(new root.Chart(krw,{type:'bar',data:{labels,datasets:[
+    {label:'국내 B2B',data:p.months.map(m=>p.krB2b.byMonth[m]||0),backgroundColor:'#1D4ED8',stack:'w'},
+    {label:'해외 B2B',data:p.months.map(m=>p.globalB2b.byMonth[m]||0),backgroundColor:'#60A5FA',stack:'w'},
+    {label:'국내 B2C',data:p.months.map(m=>kbStatus(m)==='none'||kbStatus(m)==='future'?null:(p.krB2c?.byMonth[m]||0)),backgroundColor:'#93C5FD',stack:'w'}]},
+    options:{responsive:true,maintainAspectRatio:false,scales:{x:{stacked:true},y:{stacked:true,ticks:{callback:v=>won(v)}}},
+      plugins:{tooltip:{callbacks:{label:c=>{const m=p.months[c.dataIndex];const s=c.dataset.label==='국내 B2C'?STATUS_LABEL[kbStatus(m)]:'';return `${c.dataset.label}: ${won(c.raw)}${s?' ('+s+')':''}`;}}}}}}));
+  const usd=root.document.getElementById('so-usd-chart');
+  const colors={AMAZON:'#1D4ED8',TIKTOK:'#60A5FA',SHOPIFY:'#BFDBFE'};
+  if(usd&&p.usB2c)charts.push(new root.Chart(usd,{type:'bar',data:{labels,datasets:p.usB2c.channels.map(c=>({label:c.label,stack:'u',backgroundColor:colors[c.code],
+    data:p.months.map(m=>c.status[m]==='none'||c.status[m]==='future'?null:(c.byMonth[m]||0)/100)}))},
+    options:{responsive:true,maintainAspectRatio:false,scales:{x:{stacked:true},y:{stacked:true,ticks:{callback:v=>'$'+Number(v).toLocaleString('en-US')}}},
+      plugins:{tooltip:{callbacks:{label:c=>{const ch=p.usB2c.channels[c.datasetIndex],m=p.months[c.dataIndex],s=STATUS_LABEL[ch.status[m]];return `${ch.label}: ${UM.usd(Math.round(c.raw*100))}${s?' ('+s+')':''}`;}}}}}}));
 }
+function ensurePerf(y){const s=perf[y]||{};for(const k of ['kr','us'])if(!s[k]||s[k].error)loadPerf(k,y);}
 root.renderSalesOverview=function(){
   root.document.getElementById('topbar-actions').innerHTML='';
   if(!year)year=today().slice(0,4);
   root.document.getElementById('content').innerHTML='<div id="sales-overview"></div>';
-  if(!cache[year]||cache[year].error)load(year);
+  ensurePerf(year);
+  for(const k of Object.keys(loaders))if(!src[k]||src[k].status==='error')loadSrc(k);
   paint();
 };
-root.setSalesOverviewYear=function(y){year=y;if(!cache[year]||cache[year].error)load(year);paint();};
-// 로그아웃·다시 불러오기 때 이전 계정의 B2C 자료를 지운다.
-root.resetSalesOverview=function(){cache={};epoch++;year=null;};
+root.setSalesOverviewYear=function(y){year=y;ensurePerf(y);paint();};
+root.retrySalesOverview=function(key){if(key==='kr'||key==='us')loadPerf(key,year);else if(key==='b2b'||key==='tax-pending'||key==='provisional')paint();else{const map={'b2c-stale':'b2c',consign:'consign',contracts:'contracts',approvals:'approvals',sheet:'sheet'};loadSrc(map[key]||key);}};
+root.openSalesOverviewCheck=function(key,region){
+  const list=M.checks({invoices:_invoices,items:_items,customers:_customers,today:today(),shipMissingEvidence:v=>shipMissingEvidence(v),
+    b2c:src.b2c??null,consign:src.consign??null,contracts:src.contracts??null,docs:_docs,approvals:src.approvals??null,sheet:src.sheet??null});
+  const c=list.find(x=>x.key===key);if(!c)return;
+  const g=c.go;
+  if(g.href){root.location.href=g.href;return;}
+  if(g.page==='invoices'){openInvoices(region||'global',g.preset||{});return;}
+  if(g.page==='dash'){go('dash',region||'global');return;}
+  go(g.page);
+};
+// 로그아웃·계정 전환 때 이전 계정 자료를 지운다.
+root.resetSalesOverview=function(){epoch++;year=null;perf={};src={};for(const c of charts)c.destroy();charts=[];};
 })(typeof globalThis!=='undefined'?globalThis:this);
