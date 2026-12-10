@@ -457,3 +457,9 @@ tr.consign-row-fail td{background:rgba(192,57,43,.06)}tr.consign-row-needs td:fi
 .new-docs-row select,.new-docs-row input{min-width:0;padding:5px 8px;border:0.5px solid var(--border2);border-radius:var(--radius);font-size:11px;background:var(--bg2);color:var(--text);font-family:inherit}
 .new-docs-help{font-size:10px;color:var(--text3);margin:2px 0 0}
 @media (max-width:640px){.new-docs-row{grid-template-columns:minmax(0,1fr) auto}.new-docs-row input{grid-column:1/-1}}
+.so-checks{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;margin-bottom:12px}
+.so-check[role=button]{cursor:pointer}
+.so-check.so-alert{border-left:3px solid var(--amber,#b45309)}
+.so-check.so-error .val,.so-check .so-muted{color:var(--text3);font-size:14px}
+.so-check .sub a{color:inherit;text-decoration:underline}
+.so-error{color:var(--red,#dc2626);font-size:11px}
