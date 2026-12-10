@@ -27,6 +27,22 @@ node tools/b2c-sync.cjs --channel AMAZON
 
 `--dry-run`은 DB에 쓰지 않고 설정 폴더에 날짜별 주문·취소·순매출 요약을 만든다.
 
+## 파일로 넣기(쇼피파이·틱톡샵)
+
+자동 수집이 안 될 때(쇼피파이 secret 문제, 틱톡샵 API 없음) 판매처에서 내려받은 주문 파일을 같은 경로(`b2c_sync_ingest`)로 넣는다. 규칙은 ERP 파일 업로드와 같다.
+
+- 쇼피파이: 관리자 → 주문 → 내보내기(기간 지정, CSV) 메일로 온 `orders_export_1.zip` 또는 안의 CSV.
+- 틱톡샵: Seller Center → 주문 → 내보내기 "All order" CSV.
+
+```
+node tools/b2c-file-import.cjs "<파일>" --start 2026-10-22 --end 2026-12-09 --dry-run
+node tools/b2c-file-import.cjs "<파일>" --start 2026-10-22 --end 2026-12-09
+```
+
+- `--start`~`--end`는 내보낼 때 고른 기간(미국 서부 날짜)이다. 이 기간이 적재 기간으로 남으므로 파일보다 넓게 주지 않는다. 기간 밖 주문이 있으면 넣지 않는다. 끝일은 미국 서부 어제까지.
+- 같은 주문은 다시 넣지 않고, 상태·금액이 바뀐 주문만 고친다. 오래된 파일을 나중에 넣으면 최신 상태가 옛 상태로 돌아갈 수 있으니 최신 파일을 넣는다.
+- 구매자 이름·주소·전화·이메일 열은 읽지 않는다. 원본 파일은 저장소에 넣지 않는다.
+
 ## 주의
 
 - 아마존 LWA client secret은 주기적으로 교체해야 한다. Solution Provider Portal 첫 화면의 앱 줄 "LWA 자격 증명 → 보기"에 교체 마감일이 나온다. 마감이 지나면 SP-API가 403을 돌려준다. 새 값은 `set-keys AMAZON_ENTROPY_US_CLIENT_SECRET`로 저장한다.
