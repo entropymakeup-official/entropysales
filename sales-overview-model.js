@@ -108,7 +108,8 @@ function checks({invoices,items,customers,today,shipMissingEvidence,b2c,consign,
   // B2C 적재 지연
   {
     const c=cell('b2c-stale','B2C 자료 적재 지연',{page:'kr-b2c'});
-    if(b2c==null)out.push({...c,state:'loading'});
+    const early=fromState(c,b2c);
+    if(early)out.push(early);
     else{
       const sources=[['국내 B2C','kr-b2c',b2c.kr],...US_CHANNELS.map(([code,label])=>[label,code==='AMAZON'?'b2c-amazon':code==='TIKTOK'?'b2c-tiktok':'b2c-shopify',b2c.us==null?null:b2c.us.filter(r=>r.channel===code)])];
       const stale=[];
@@ -130,7 +131,7 @@ function checks({invoices,items,customers,today,shipMissingEvidence,b2c,consign,
   // 면세점 정산
   {
     const c=cell('consign','면세점 정산 확인 필요',{page:'consign'});
-    out.push(fromState(c,consign)||counted(c,CS.checkRows(consign.rows||[]).filter(r=>r.status!=='ok').length));
+    out.push(fromState(c,consign&&!['ready','error','denied'].includes(consign.status)?null:consign)||counted(c,CS.checkRows(consign.rows||[]).filter(r=>r.status!=='ok').length));
   }
   // 계약
   {

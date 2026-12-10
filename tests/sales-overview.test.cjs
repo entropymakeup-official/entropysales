@@ -33,7 +33,7 @@ test('점검: 칸 상태별 표시와 이동',()=>{
   assert.match(html,/불러오지 못함/);assert.match(html,/retrySalesOverview\('consign'\)/);
   assert.match(html,/권한 없음/);
   assert.match(html,/불러오는 중/);
-  assert.match(html,/없음/);
+  assert.match(html,/<div class="val so-muted">없음<\/div>/);
 });
 
 test('영업 전체 화면: 브라우저처럼 app.js의 let·const 전역을 이름으로 읽어 그린다',async()=>{

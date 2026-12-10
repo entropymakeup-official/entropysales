@@ -135,3 +135,10 @@ test('checks: 세금 기준 확인 필요의 국내/해외 합은 건수와 같�
   const z=byKey(M.checks({...base,invoices:[base.invoices[0]],items:[{invoice_id:'u1',sales_type:'Paid',qty:1,price:0}],b2c:null,consign:null,contracts:null,docs:[],approvals:null,sheet:null}));
   assert.equal(z['tax-pending'].count,1);assert.deepEqual(z['tax-pending'].split,{kr:1,global:0});
 });
+
+test('checks: B2C 읽기 오류는 error, 면세점 loading·idle은 loading (없음으로 보이지 않는다)',()=>{
+  const e=byKey(M.checks({...base,b2c:{status:'error'},consign:{status:'loading',rows:[]},contracts:null,docs:[],approvals:null,sheet:null}));
+  assert.equal(e['b2c-stale'].state,'error');assert.equal(e['consign'].state,'loading');
+  const i=byKey(M.checks({...base,b2c:null,consign:{status:'idle',rows:[]},contracts:null,docs:[],approvals:null,sheet:null}));
+  assert.equal(i['consign'].state,'loading');
+});

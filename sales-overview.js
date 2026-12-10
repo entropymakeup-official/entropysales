@@ -56,7 +56,7 @@ if(isNode){module.exports={renderPerformance,renderChecks};return;}
 // ── 브라우저 ──
 // app.js의 _invoices·_items·_customers·_docs(let), sb(const), dashboard-ui.js의 _consignmentState(let)는 globalThis 속성이 아니다.
 // 이름으로 직접 읽는다(PR #142에서 globalThis로 읽어 첫 화면이 깨졌던 실수). 최상위 function(go, today 등)도 이름으로 부른다.
-let year=null,epoch=0,perf={},src={},charts=[];
+let year=null,epoch=0,perf={},src={},charts=[];const inFlight=new Set();
 function years(){
   const ys=new Set([today().slice(0,4),..._invoices.map(v=>String(v.order_date||'').slice(0,4)).filter(y=>/^\d{4}$/.test(y))]);
   return [...ys].sort().reverse();
@@ -74,7 +74,13 @@ async function loadPerf(kind,y){
 }
 // 점검 자료: 칸별
 const loaders={
-  async b2c(){const t=today();const [kr,us]=await Promise.all([rpc('get_kr_b2c_sales',{p_start:t,p_end:t}),rpc('get_us_b2c_sales',{p_start:t,p_end:t})]);return {kr:kr.coverage||[],us:us.coverage||[]};},
+  async b2c(){
+    const t=today();
+    const [kr,us]=await Promise.allSettled([rpc('get_kr_b2c_sales',{p_start:t,p_end:t}),rpc('get_us_b2c_sales',{p_start:t,p_end:t})]);
+    if(kr.status==='rejected'&&us.status==='rejected')throw kr.reason;
+    // 한쪽만 실패하면 그쪽은 null로 두어 모델이 건너뛴다.
+    return {kr:kr.status==='fulfilled'?kr.value.coverage||[]:null,us:us.status==='fulfilled'?us.value.coverage||[]:null};
+  },
   async consign(){await loadDashboardConsignment();return _consignmentState;},
   async contracts(){let rows=[];for(let from=0;;from+=1000){const {data,error}=await sb.from('contracts').select('*').order('id').range(from,from+999);if(error)throw error;rows.push(...data);if(data.length<1000)return {status:'ready',rows};}},
   async approvals(){
@@ -89,12 +95,20 @@ const loaders={
   async sheet(){return rpc('get_invoice_sheet_status');}
 };
 async function loadSrc(key){
-  const my=epoch;src[key]=null;paint();
+  if(inFlight.has(key))return;
+  const my=epoch;inFlight.add(key);src[key]=null;paint();
   try{const v=await loaders[key]();if(my!==epoch)return;src[key]=v;}
   catch(e){if(my!==epoch)return;src[key]={status:'error'};}
+  finally{if(my===epoch)inFlight.delete(key);}
   paint();
 }
+// 같은 순간에 여러 번 불러도 한 번만 그린다(그래프·연도 선택칸을 매번 다시 만들지 않도록).
+let pending=false;
 function paint(){
+  if(pending)return;pending=true;
+  Promise.resolve().then(()=>{pending=false;render();});
+}
+function render(){
   if(!active())return;
   const slot=perf[year]||{};
   const p=M.performance({invoices:_invoices,items:_items,customers:_customers,year,today:today(),krData:slot.kr?.data||null,usData:slot.us?.data||null});
@@ -129,7 +143,7 @@ root.renderSalesOverview=function(){
   if(!year)year=today().slice(0,4);
   root.document.getElementById('content').innerHTML='<div id="sales-overview"></div>';
   ensurePerf(year);
-  for(const k of Object.keys(loaders))if(!src[k]||src[k].status==='error')loadSrc(k);
+  for(const k of Object.keys(loaders))if(!inFlight.has(k)&&(!src[k]||src[k].status==='error'))loadSrc(k);
   paint();
 };
 root.setSalesOverviewYear=function(y){year=y;ensurePerf(y);paint();};
@@ -145,5 +159,5 @@ root.openSalesOverviewCheck=function(key,region){
   go(g.page);
 };
 // 로그아웃·계정 전환 때 이전 계정 자료를 지운다.
-root.resetSalesOverview=function(){epoch++;year=null;perf={};src={};for(const c of charts)c.destroy();charts=[];};
+root.resetSalesOverview=function(){epoch++;inFlight.clear();year=null;perf={};src={};for(const c of charts)c.destroy();charts=[];};
 })(typeof globalThis!=='undefined'?globalThis:this);
