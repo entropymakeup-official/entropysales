@@ -2,14 +2,14 @@
 // 설계: docs/superpowers/specs/2026-12-09-sales-overview-dashboard-design.md
 (function(root,factory){
   const isNode=typeof module==='object'&&module.exports;
-  const deps=isNode?{DM:require('./dashboard-model.js'),KM:require('./kr-b2c-model.js'),UM:require('./us-b2c-model.js'),
+  const deps=isNode?{DM:require('./dashboard-model.js'),KM:require('./kr-b2c-model.js'),IA:require('./invoice-amounts.js'),
       CS:require('./consignment-settlement.js'),CT:require('./contracts.js'),SS:require('./sheet-sync-status.js')}
-    :{DM:root.DashboardModel,KM:root.KrB2cModel,UM:root.UsB2cModel,CS:root.ConsignmentSettlement,CT:root.Contracts,SS:root.SheetSyncStatus};
+    :{DM:root.DashboardModel,KM:root.KrB2cModel,IA:root.InvoiceAmounts,CS:root.ConsignmentSettlement,CT:root.Contracts,SS:root.SheetSyncStatus};
   const api=factory(deps);
   if(isNode)module.exports=api;else root.SalesOverviewModel=api;
 })(typeof globalThis!=='undefined'?globalThis:this,function(deps){
 'use strict';
-const {DM,KM,UM,CS,CT,SS}=deps;
+const {DM,KM,IA,CS,CT,SS}=deps;
 const DAY=86400000;
 const ms=d=>Date.parse(d+'T00:00:00Z');
 const iso=t=>new Date(t).toISOString().slice(0,10);
@@ -51,7 +51,7 @@ function performance({invoices,items,customers,year,today,krData,usData}){
   const months=monthsOf(year);
   const krB2b=b2bByMonth(invoices,items,customers,'kr',year);
   const globalB2b=b2bByMonth(invoices,items,customers,'global',year);
-  const gaps=[];
+  const gaps=[],usGaps=[];
   let krB2c=null;
   if(krData){
     const s=KM.summarize(krData,'ALL','month');
@@ -67,13 +67,13 @@ function performance({invoices,items,customers,year,today,krData,usData}){
       for(const r of usData.daily||[])if(r.ch===code){const m=String(r.d).slice(0,7);const c=cents(r.rev);byMonth[m]=(byMonth[m]||0)+c;totalCents+=c;}
       const ranges=(usData.coverage||[]).filter(r=>r.channel===code);
       const status={};for(const m of months)status[m]=monthCoverage(ranges,m,today);
-      gaps.push(...gapLabels(label,status,months));
+      usGaps.push(...gapLabels(label,status,months));
       return {code,label,totalCents,byMonth,status};
     });
     usB2c={totalCents:channels.reduce((a,c)=>a+c.totalCents,0),channels};
   }
   const krwTotal=krB2b.total+globalB2b.total+(krB2c?krB2c.total:0);
-  return {year,months,krB2b,globalB2b,krB2c,usB2c,krwTotal,krwTotalExcludesKrB2c:!krB2c,gaps};
+  return {year,months,krB2b,globalB2b,krB2c,usB2c,krwTotal,krwTotalExcludesKrB2c:!krB2c,gaps,usGaps};
 }
 const STALE_DAYS=3,DOC_DAYS=30;
 const daysBetween=(from,to)=>Math.round((ms(to)-ms(from))/DAY);
@@ -90,21 +90,25 @@ function b2bCell(key,label,go,list,amountOf,customers,withAmount){
   for(const v of list){split[DM.customerRegion(customers,v.customer)]++;amount+=amountOf(v);}
   return counted(cell(key,label,go),list.length,withAmount?{split,amount}:{split});
 }
-function checks({invoices,items,customers,today,shipMissingEvidence,b2c,consign,contracts,docs,approvals,sheet}){
-  const paidOf=v=>items.filter(i=>i.invoice_id===v.id&&i.sales_type==='Paid').reduce((a,i)=>a+(Number(i.qty)||0)*(Number(i.price)||0),0);
+function checks({invoices,items,customers,today,shipMissingEvidence,b2c,consign,contracts,docs,approvals,sheet,drive}){
+  const paidOf=v=>items.filter(i=>i.invoice_id===v.id&&i.sales_type==='Paid').reduce((a,i)=>a+IA.amount(i),0);
   const supply=DM.summarizeSupply(invoices,items,{start:'1900-01-01',end:'2999-12-31'},customers);
   const recordedById=new Map(supply.rows.map(r=>[r.invoice.id,r.recordedRevenue]));
   const recOf=v=>recordedById.get(v.id)??paidOf(v);
   const unpaid=invoices.filter(v=>!['Paid','Closed','Provisional','Cancelled'].includes(v.status));
   const shipWait=invoices.filter(v=>v.status==='Paid'&&(v.ship_status||'준비중')==='준비중');
-  const noEvidence=invoices.filter(v=>v.status!=='Cancelled'&&shipMissingEvidence(v));
+  const noEvidence=drive&&drive.status==='ready'?invoices.filter(v=>v.status!=='Cancelled'&&shipMissingEvidence(v)):[];
   const provisional=invoices.filter(v=>v.status==='Provisional');
   // summarizeSupply의 pendingCount와 같은 조건(세금 확인 필요 + Paid 줄 있음)
   const pendingRows=supply.rows.filter(r=>r.tax?.pending&&r.lines.some(i=>i.sales_type==='Paid'));
   const out=[];
   out.push(b2bCell('b2b-unpaid','B2B 미입금',{page:'invoices',preset:{pay:'미입금'}},unpaid,recOf,customers,true));
   out.push(b2bCell('b2b-ship-wait','B2B 출고 대기',{page:'invoices',preset:{pay:'입금완료',ship:'준비중'}},shipWait,recOf,customers,true));
-  out.push(b2bCell('b2b-no-evidence','출고완료(증빙없음)',{page:'invoices',preset:{ship:'출고완료(증빙없음)'}},noEvidence,recOf,customers,false));
+  {
+    const c=cell('b2b-no-evidence','출고완료(증빙없음)',{page:'invoices',preset:{ship:'출고완료(증빙없음)'}});
+    // 선적서류 Drive 자료를 읽기 전에는 증빙 없음을 알 수 없다.
+    out.push(fromState(c,drive)||b2bCell(c.key,c.label,c.go,noEvidence,recOf,customers,false));
+  }
   // B2C 적재 지연
   {
     const c=cell('b2c-stale','B2C 자료 적재 지연',{page:'kr-b2c'});

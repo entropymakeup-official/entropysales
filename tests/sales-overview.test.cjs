@@ -23,10 +23,12 @@ test('실적: 읽는 중·오류 표시와 다시 시도',()=>{
   assert.match(html,/불러오는 중/);
   assert.match(html,/해외 B2C 자료를 불러오지 못했어요/);
   assert.match(html,/retrySalesOverview\('us'\)/);
+  assert.match(html,/event\.stopPropagation\(\);retrySalesOverview\('us'\)/);
+  assert.match(html,/onkeydown="event\.stopPropagation\(\)"/);
 });
 
 test('점검: 칸 상태별 표시와 이동',()=>{
-  const list=M.checks({invoices,items,customers,today:'2026-06-30',shipMissingEvidence:()=>false,b2c:null,consign:{status:'error'},contracts:{status:'ready',rows:[]},docs:[],approvals:{status:'denied'},sheet:null});
+  const list=M.checks({invoices,items,customers,today:'2026-06-30',shipMissingEvidence:()=>false,b2c:null,consign:{status:'error'},contracts:{status:'ready',rows:[]},docs:[],approvals:{status:'denied'},sheet:null,drive:{status:'ready'}});
   const html=V.renderChecks(list);
   assert.match(html,/B2B 미입금/);assert.match(html,/국내 1/);
   assert.match(html,/openSalesOverviewCheck\('b2b-unpaid','kr'\)/);
@@ -49,6 +51,7 @@ test('영업 전체 화면: 브라우저처럼 app.js의 let·const 전역을 �
     let _consignmentState={status:'idle',rows:[]};
     async function loadDashboardConsignment(){_consignmentState={status:'ready',rows:[]};}
     const sb={rpc:async(name)=>{__calls.push(name);return {data:null,error:{message:'테스트'}};},from:()=>({select(){return this;},order(){return this;},range:async()=>({data:[],error:null})})};
+    let _driveState='unloaded'; async function loadDriveDocs(){_driveState='ready';}
     function today(){return '2026-06-30';}
     function shipMissingEvidence(){return false;}
     function go(){}

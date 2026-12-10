@@ -57,7 +57,7 @@ test('performance: 해외 B2C는 채널별 센트 합계와 채널별 적재 상
   const sh=p.usB2c.channels.find(c=>c.code==='SHOPIFY');
   assert.equal(sh.totalCents,0);assert.equal(sh.status['2026-03'],'none');
   assert.equal(p.krwTotal,3000);
-  assert.ok(p.gaps.some(g=>g.startsWith('TikTok Shop')));
+  assert.ok(p.usGaps.some(g=>g.startsWith('TikTok Shop')));assert.equal(p.gaps.length,0,'미국 채널은 원화 합계 gaps에 넣지 않는다');
 });
 
 const CS=require('../consignment-settlement.js');
@@ -76,7 +76,7 @@ const byKey=list=>Object.fromEntries(list.map(c=>[c.key,c]));
 
 test('checks: B2B 미입금은 취소를 빼고 국내/해외로 나눈다',()=>{
   assert.equal(typeof CS.checkRows,'function');
-  const c=byKey(M.checks({...base,b2c:null,consign:null,contracts:null,docs:[],approvals:null,sheet:null}));
+  const c=byKey(M.checks({...base,b2c:null,consign:null,contracts:null,docs:[],approvals:null,sheet:null,drive:{status:'ready'}}));
   assert.equal(c['b2b-unpaid'].count,2);assert.deepEqual(c['b2b-unpaid'].split,{kr:1,global:1});assert.equal(c['b2b-unpaid'].amount,300);
   assert.equal(c['b2b-unpaid'].state,'alert');
   assert.deepEqual(c['b2b-unpaid'].go,{page:'invoices',preset:{pay:'미입금'}});
@@ -90,7 +90,7 @@ test('checks: B2B 미입금은 취소를 빼고 국내/해외로 나눈다',()=>
 
 test('checks: B2C 적재 지연은 마지막 적재일이 3일 넘게 지난 채널',()=>{
   const b2c={kr:[{start:'2026-01-01',end:'2026-06-27'}],us:[{channel:'AMAZON',start:'2026-01-01',end:'2026-06-26'},{channel:'TIKTOK',start:'2026-01-01',end:'2026-06-29'}]};
-  const c=byKey(M.checks({...base,b2c,consign:null,contracts:null,docs:[],approvals:null,sheet:null}));
+  const c=byKey(M.checks({...base,b2c,consign:null,contracts:null,docs:[],approvals:null,sheet:null,drive:{status:'ready'}}));
   // 국내 06-27은 3일 전 → 지연 아님, Amazon 06-26은 4일 전 → 지연, Shopify는 적재 기록 없음 → 지연
   assert.equal(c['b2c-stale'].count,2);
   assert.match(c['b2c-stale'].detail,/Amazon/);assert.match(c['b2c-stale'].detail,/Shopify/);assert.doesNotMatch(c['b2c-stale'].detail,/국내/);
@@ -101,7 +101,7 @@ test('checks: 서류 30일, 계약은 Contracts.alerts, 면세점은 확인 필�
   const contracts={status:'ready',rows:[{status:'유효',end_date:'2026-09-28'},{status:'유효',end_date:'2026-09-29'},{status:'해지',end_date:'2026-07-01'}]};
   const approvals={status:'ready',isAdmin:true,requests:[{status:'pending'},{status:'approved'},{status:'pending'}]};
   const sheet={enabled:true,pending_count:5,failed_count:1,delayed_count:2,missing_count:0,checked_at:'2026-06-30T00:00:00Z',last_synced_at:null,problems:[]};
-  const c=byKey(M.checks({...base,b2c:null,consign:{status:'error',rows:[]},contracts,docs,approvals,sheet}));
+  const c=byKey(M.checks({...base,b2c:null,consign:{status:'error',rows:[]},contracts,docs,approvals,sheet,drive:{status:'ready'}}));
   assert.equal(c['docs'].count,2,'30일째(07-30)와 지난 서류');
   assert.equal(c['contracts'].count,1,'90일째(09-28)만, 해지 제외');
   assert.equal(c['consign'].state,'error');
@@ -112,33 +112,47 @@ test('checks: 서류 30일, 계약은 Contracts.alerts, 면세점은 확인 필�
 test('checks: 권한 없음과 없음 상태',()=>{
   const sheet={enabled:true,pending_count:0,failed_count:0,delayed_count:0,missing_count:0,checked_at:'2026-06-30T00:00:00Z',last_synced_at:'2026-06-30T00:00:00Z',problems:[]};
   const c=byKey(M.checks({...base,invoices:[],items:[],b2c:{kr:[{start:'2026-01-01',end:today}],us:M.US_CHANNELS.map(([channel])=>({channel,start:'2026-01-01',end:today}))},
-    consign:{status:'ready',rows:[]},contracts:{status:'ready',rows:[]},docs:[],approvals:{status:'denied'},sheet}));
+    consign:{status:'ready',rows:[]},contracts:{status:'ready',rows:[]},docs:[],approvals:{status:'denied'},sheet,drive:{status:'ready'}}));
   assert.equal(c['approvals'].state,'denied');
   for(const k of ['b2b-unpaid','b2c-stale','consign','contracts','docs','sheet'])assert.equal(c[k].state,'ok',k);
 });
 
 test('checks: 미국 B2C 자료가 없으면 미국 채널은 건너뛴다',()=>{
   const b2c={kr:[{start:'2026-01-01',end:'2026-06-29'}],us:null};
-  const c=byKey(M.checks({...base,b2c,consign:null,contracts:null,docs:[],approvals:null,sheet:null}));
+  const c=byKey(M.checks({...base,b2c,consign:null,contracts:null,docs:[],approvals:null,sheet:null,drive:{status:'ready'}}));
   assert.equal(c['b2c-stale'].count,0);assert.equal(c['b2c-stale'].state,'ok');
 });
 
 test('checks: 시트 권한 없음은 denied',()=>{
-  const c=byKey(M.checks({...base,b2c:null,consign:null,contracts:null,docs:[],approvals:null,sheet:{status:'denied'}}));
+  const c=byKey(M.checks({...base,b2c:null,consign:null,contracts:null,docs:[],approvals:null,sheet:{status:'denied'},drive:{status:'ready'}}));
   assert.equal(c['sheet'].state,'denied');
 });
 
 test('checks: 세금 기준 확인 필요의 국내/해외 합은 건수와 같다',()=>{
-  const c=byKey(M.checks({...base,b2c:null,consign:null,contracts:null,docs:[],approvals:null,sheet:null}));
+  const c=byKey(M.checks({...base,b2c:null,consign:null,contracts:null,docs:[],approvals:null,sheet:null,drive:{status:'ready'}}));
   assert.equal(c['tax-pending'].split.kr+c['tax-pending'].split.global,c['tax-pending'].count);
   // 단가 0인 Paid 줄: 금액은 0이어도 건수에는 들어가므로 나눔에도 들어가야 한다
-  const z=byKey(M.checks({...base,invoices:[base.invoices[0]],items:[{invoice_id:'u1',sales_type:'Paid',qty:1,price:0}],b2c:null,consign:null,contracts:null,docs:[],approvals:null,sheet:null}));
+  const z=byKey(M.checks({...base,invoices:[base.invoices[0]],items:[{invoice_id:'u1',sales_type:'Paid',qty:1,price:0}],b2c:null,consign:null,contracts:null,docs:[],approvals:null,sheet:null,drive:{status:'ready'}}));
   assert.equal(z['tax-pending'].count,1);assert.deepEqual(z['tax-pending'].split,{kr:1,global:0});
 });
 
 test('checks: B2C 읽기 오류는 error, 면세점 loading·idle은 loading (없음으로 보이지 않는다)',()=>{
-  const e=byKey(M.checks({...base,b2c:{status:'error'},consign:{status:'loading',rows:[]},contracts:null,docs:[],approvals:null,sheet:null}));
+  const e=byKey(M.checks({...base,b2c:{status:'error'},consign:{status:'loading',rows:[]},contracts:null,docs:[],approvals:null,sheet:null,drive:{status:'ready'}}));
   assert.equal(e['b2c-stale'].state,'error');assert.equal(e['consign'].state,'loading');
-  const i=byKey(M.checks({...base,b2c:null,consign:{status:'idle',rows:[]},contracts:null,docs:[],approvals:null,sheet:null}));
+  const i=byKey(M.checks({...base,b2c:null,consign:{status:'idle',rows:[]},contracts:null,docs:[],approvals:null,sheet:null,drive:{status:'ready'}}));
   assert.equal(i['consign'].state,'loading');
+});
+
+test('checks: 증빙없음 칸은 선적서류 Drive 자료를 읽기 전에는 loading·error, 읽으면 센다',()=>{
+  const args={...base,b2c:null,consign:null,contracts:null,docs:[],approvals:null,sheet:null};
+  assert.equal(byKey(M.checks({...args,drive:null}))['b2b-no-evidence'].state,'loading');
+  assert.equal(byKey(M.checks({...args,drive:{status:'error'}}))['b2b-no-evidence'].state,'error');
+  const r=byKey(M.checks({...args,drive:{status:'ready'}}))['b2b-no-evidence'];
+  assert.equal(r.count,1);assert.equal(r.state,'alert');
+});
+
+test('checks: 가발주 금액은 amount_override를 따른다(B2B 대시보드와 같은 함수)',()=>{
+  const it=[{invoice_id:'v1',sales_type:'Paid',qty:2,price:100,amount_override:777}];
+  const c=byKey(M.checks({...base,invoices:[base.invoices[5]],items:it,b2c:null,consign:null,contracts:null,docs:[],approvals:null,sheet:null,drive:{status:'ready'}}));
+  assert.equal(c['provisional'].amount,777);
 });
