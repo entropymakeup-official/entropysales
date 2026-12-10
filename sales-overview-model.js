@@ -99,7 +99,8 @@ function checks({invoices,items,customers,today,shipMissingEvidence,b2c,consign,
   const shipWait=invoices.filter(v=>v.status==='Paid'&&(v.ship_status||'준비중')==='준비중');
   const noEvidence=invoices.filter(v=>v.status!=='Cancelled'&&shipMissingEvidence(v));
   const provisional=invoices.filter(v=>v.status==='Provisional');
-  const pendingRows=supply.rows.filter(r=>r.pendingRevenue>0);
+  // summarizeSupply의 pendingCount와 같은 조건(세금 확인 필요 + Paid 줄 있음)
+  const pendingRows=supply.rows.filter(r=>r.tax?.pending&&r.lines.some(i=>i.sales_type==='Paid'));
   const out=[];
   out.push(b2bCell('b2b-unpaid','B2B 미입금',{page:'invoices',preset:{pay:'미입금'}},unpaid,recOf,customers,true));
   out.push(b2bCell('b2b-ship-wait','B2B 출고 대기',{page:'invoices',preset:{pay:'입금완료',ship:'준비중'}},shipWait,recOf,customers,true));
@@ -109,7 +110,7 @@ function checks({invoices,items,customers,today,shipMissingEvidence,b2c,consign,
     const c=cell('b2c-stale','B2C 자료 적재 지연',{page:'kr-b2c'});
     if(b2c==null)out.push({...c,state:'loading'});
     else{
-      const sources=[['국내 B2C','kr-b2c',b2c.kr],...US_CHANNELS.map(([code,label])=>[label,code==='AMAZON'?'b2c-amazon':code==='TIKTOK'?'b2c-tiktok':'b2c-shopify',(b2c.us||[]).filter(r=>r.channel===code)])];
+      const sources=[['국내 B2C','kr-b2c',b2c.kr],...US_CHANNELS.map(([code,label])=>[label,code==='AMAZON'?'b2c-amazon':code==='TIKTOK'?'b2c-tiktok':'b2c-shopify',b2c.us==null?null:b2c.us.filter(r=>r.channel===code)])];
       const stale=[];
       for(const [label,page,ranges] of sources){
         if(ranges==null)continue;
@@ -149,8 +150,8 @@ function checks({invoices,items,customers,today,shipMissingEvidence,b2c,consign,
   // 시트 반영
   {
     const c=cell('sheet','Google 시트 반영 오류',{page:'invoices'});
-    if(sheet==null)out.push({...c,state:'loading'});
-    else if(sheet.status==='error')out.push({...c,state:'error'});
+    const early=fromState(c,sheet);
+    if(early)out.push(early);
     else{
       const view=SS.describe(sheet);
       if(view.kind==='unavailable')out.push({...c,state:'error'});

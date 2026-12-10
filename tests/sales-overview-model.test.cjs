@@ -116,3 +116,22 @@ test('checks: 권한 없음과 없음 상태',()=>{
   assert.equal(c['approvals'].state,'denied');
   for(const k of ['b2b-unpaid','b2c-stale','consign','contracts','docs','sheet'])assert.equal(c[k].state,'ok',k);
 });
+
+test('checks: 미국 B2C 자료가 없으면 미국 채널은 건너뛴다',()=>{
+  const b2c={kr:[{start:'2026-01-01',end:'2026-06-29'}],us:null};
+  const c=byKey(M.checks({...base,b2c,consign:null,contracts:null,docs:[],approvals:null,sheet:null}));
+  assert.equal(c['b2c-stale'].count,0);assert.equal(c['b2c-stale'].state,'ok');
+});
+
+test('checks: 시트 권한 없음은 denied',()=>{
+  const c=byKey(M.checks({...base,b2c:null,consign:null,contracts:null,docs:[],approvals:null,sheet:{status:'denied'}}));
+  assert.equal(c['sheet'].state,'denied');
+});
+
+test('checks: 세금 기준 확인 필요의 국내/해외 합은 건수와 같다',()=>{
+  const c=byKey(M.checks({...base,b2c:null,consign:null,contracts:null,docs:[],approvals:null,sheet:null}));
+  assert.equal(c['tax-pending'].split.kr+c['tax-pending'].split.global,c['tax-pending'].count);
+  // 단가 0인 Paid 줄: 금액은 0이어도 건수에는 들어가므로 나눔에도 들어가야 한다
+  const z=byKey(M.checks({...base,invoices:[base.invoices[0]],items:[{invoice_id:'u1',sales_type:'Paid',qty:1,price:0}],b2c:null,consign:null,contracts:null,docs:[],approvals:null,sheet:null}));
+  assert.equal(z['tax-pending'].count,1);assert.deepEqual(z['tax-pending'].split,{kr:1,global:0});
+});
