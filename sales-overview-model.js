@@ -2,13 +2,14 @@
 // 설계: docs/superpowers/specs/2026-12-09-sales-overview-dashboard-design.md
 (function(root,factory){
   const isNode=typeof module==='object'&&module.exports;
-  const deps=isNode?{DM:require('./dashboard-model.js'),KM:require('./kr-b2c-model.js'),UM:require('./us-b2c-model.js')}
-    :{DM:root.DashboardModel,KM:root.KrB2cModel,UM:root.UsB2cModel};
+  const deps=isNode?{DM:require('./dashboard-model.js'),KM:require('./kr-b2c-model.js'),UM:require('./us-b2c-model.js'),
+      CS:require('./consignment-settlement.js'),CT:require('./contracts.js'),SS:require('./sheet-sync-status.js')}
+    :{DM:root.DashboardModel,KM:root.KrB2cModel,UM:root.UsB2cModel,CS:root.ConsignmentSettlement,CT:root.Contracts,SS:root.SheetSyncStatus};
   const api=factory(deps);
   if(isNode)module.exports=api;else root.SalesOverviewModel=api;
 })(typeof globalThis!=='undefined'?globalThis:this,function(deps){
 'use strict';
-const {DM,KM,UM}=deps;
+const {DM,KM,UM,CS,CT,SS}=deps;
 const DAY=86400000;
 const ms=d=>Date.parse(d+'T00:00:00Z');
 const iso=t=>new Date(t).toISOString().slice(0,10);
@@ -74,5 +75,89 @@ function performance({invoices,items,customers,year,today,krData,usData}){
   const krwTotal=krB2b.total+globalB2b.total+(krB2c?krB2c.total:0);
   return {year,months,krB2b,globalB2b,krB2c,usB2c,krwTotal,krwTotalExcludesKrB2c:!krB2c,gaps};
 }
-return {monthCoverage,performance,US_CHANNELS};
+const STALE_DAYS=3,DOC_DAYS=30;
+const daysBetween=(from,to)=>Math.round((ms(to)-ms(from))/DAY);
+function cell(key,label,go,extra){return {key,label,go,state:'ok',count:0,...extra};}
+function fromState(c,src){
+  if(src==null)return {...c,state:'loading'};
+  if(src.status==='error')return {...c,state:'error'};
+  if(src.status==='denied')return {...c,state:'denied'};
+  return null;
+}
+function counted(c,count,extra={}){return {...c,...extra,count,state:count?'alert':'ok'};}
+function b2bCell(key,label,go,list,amountOf,customers,withAmount){
+  const split={kr:0,global:0};let amount=0;
+  for(const v of list){split[DM.customerRegion(customers,v.customer)]++;amount+=amountOf(v);}
+  return counted(cell(key,label,go),list.length,withAmount?{split,amount}:{split});
+}
+function checks({invoices,items,customers,today,shipMissingEvidence,b2c,consign,contracts,docs,approvals,sheet}){
+  const paidOf=v=>items.filter(i=>i.invoice_id===v.id&&i.sales_type==='Paid').reduce((a,i)=>a+(Number(i.qty)||0)*(Number(i.price)||0),0);
+  const supply=DM.summarizeSupply(invoices,items,{start:'1900-01-01',end:'2999-12-31'},customers);
+  const recordedById=new Map(supply.rows.map(r=>[r.invoice.id,r.recordedRevenue]));
+  const recOf=v=>recordedById.get(v.id)??paidOf(v);
+  const unpaid=invoices.filter(v=>!['Paid','Closed','Provisional','Cancelled'].includes(v.status));
+  const shipWait=invoices.filter(v=>v.status==='Paid'&&(v.ship_status||'준비중')==='준비중');
+  const noEvidence=invoices.filter(v=>v.status!=='Cancelled'&&shipMissingEvidence(v));
+  const provisional=invoices.filter(v=>v.status==='Provisional');
+  const pendingRows=supply.rows.filter(r=>r.pendingRevenue>0);
+  const out=[];
+  out.push(b2bCell('b2b-unpaid','B2B 미입금',{page:'invoices',preset:{pay:'미입금'}},unpaid,recOf,customers,true));
+  out.push(b2bCell('b2b-ship-wait','B2B 출고 대기',{page:'invoices',preset:{pay:'입금완료',ship:'준비중'}},shipWait,recOf,customers,true));
+  out.push(b2bCell('b2b-no-evidence','출고완료(증빙없음)',{page:'invoices',preset:{ship:'출고완료(증빙없음)'}},noEvidence,recOf,customers,false));
+  // B2C 적재 지연
+  {
+    const c=cell('b2c-stale','B2C 자료 적재 지연',{page:'kr-b2c'});
+    if(b2c==null)out.push({...c,state:'loading'});
+    else{
+      const sources=[['국내 B2C','kr-b2c',b2c.kr],...US_CHANNELS.map(([code,label])=>[label,code==='AMAZON'?'b2c-amazon':code==='TIKTOK'?'b2c-tiktok':'b2c-shopify',(b2c.us||[]).filter(r=>r.channel===code)])];
+      const stale=[];
+      for(const [label,page,ranges] of sources){
+        if(ranges==null)continue;
+        const end=(ranges||[]).map(r=>r.end).filter(Boolean).sort().pop()||null;
+        if(!end||daysBetween(end,today)>STALE_DAYS)stale.push({label,page,end});
+      }
+      out.push(counted(c,stale.length,{detail:stale.map(s=>`${s.label} ${s.end?s.end+'까지':'적재 기록 없음'}`).join(' · '),go:{page:stale[0]?.page||'kr-b2c'}}));
+    }
+  }
+  // 세금 기준 확인 필요 (전체 기간)
+  {
+    const list=pendingRows.map(r=>r.invoice);
+    const split={kr:0,global:0};for(const v of list)split[DM.customerRegion(customers,v.customer)]++;
+    out.push(counted(cell('tax-pending','세금 기준 확인 필요',{page:'dash'}),supply.pendingCount,{split,amount:supply.pendingRevenue}));
+  }
+  out.push(b2bCell('provisional','가발주',{page:'invoices',preset:{pay:'가발주'}},provisional,paidOf,customers,true));
+  // 면세점 정산
+  {
+    const c=cell('consign','면세점 정산 확인 필요',{page:'consign'});
+    out.push(fromState(c,consign)||counted(c,CS.checkRows(consign.rows||[]).filter(r=>r.status!=='ok').length));
+  }
+  // 계약
+  {
+    const c=cell('contracts','계약 갱신·만료 임박',{page:'contracts'});
+    out.push(fromState(c,contracts)||counted(c,(contracts.rows||[]).filter(r=>CT.alerts(r,today).length).length));
+  }
+  // 거래처 서류
+  {
+    const c=cell('docs','거래처 서류 만료 임박',{page:'docs'});
+    out.push(docs==null?{...c,state:'loading'}:counted(c,docs.filter(d=>d.exp_date&&daysBetween(today,d.exp_date)<=DOC_DAYS).length));
+  }
+  // 변경 요청
+  {
+    const c=cell('approvals','변경 요청 승인 대기',{href:'admin.html'});
+    out.push(fromState(c,approvals)||counted(c,(approvals.requests||[]).filter(r=>r.status==='pending').length,{detail:approvals.isAdmin?'전체 요청':'내 요청'}));
+  }
+  // 시트 반영
+  {
+    const c=cell('sheet','Google 시트 반영 오류',{page:'invoices'});
+    if(sheet==null)out.push({...c,state:'loading'});
+    else if(sheet.status==='error')out.push({...c,state:'error'});
+    else{
+      const view=SS.describe(sheet);
+      if(view.kind==='unavailable')out.push({...c,state:'error'});
+      else{const d=view.data;const x=counted(c,d.failed_count+d.delayed_count+d.missing_count,{detail:view.kind==='paused'?view.title:''});if(view.kind==='paused')x.state='alert';out.push(x);}
+    }
+  }
+  return out;
+}
+return {monthCoverage,performance,checks,US_CHANNELS,STALE_DAYS,DOC_DAYS};
 });

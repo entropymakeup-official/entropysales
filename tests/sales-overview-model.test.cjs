@@ -59,3 +59,60 @@ test('performance: 해외 B2C는 채널별 센트 합계와 채널별 적재 상
   assert.equal(p.krwTotal,3000);
   assert.ok(p.gaps.some(g=>g.startsWith('TikTok Shop')));
 });
+
+const CS=require('../consignment-settlement.js');
+const today='2026-06-30';
+const base={invoices:[
+  {id:'u1',no:'U1',customer:'국내사',order_date:'2026-06-01',status:'Ordered',ship_status:'준비중'},
+  {id:'u2',no:'U2',customer:'해외사',order_date:'2026-06-02',status:'Ordered',ship_status:'준비중'},
+  {id:'x1',no:'X1',customer:'해외사',order_date:'2026-06-03',status:'Cancelled',ship_status:'준비중'},
+  {id:'p1',no:'P1',customer:'해외사',order_date:'2026-06-04',status:'Paid',ship_status:'준비중'},
+  {id:'p2',no:'P2',customer:'해외사',order_date:'2026-06-05',status:'Paid',ship_status:'출고완료'},
+  {id:'v1',no:'V1',customer:'국내사',order_date:'2026-06-06',status:'Provisional',ship_status:'준비중'},
+],items:[['u1',100],['u2',200],['x1',400],['p1',800],['p2',1600],['v1',3200]].map(([invoice_id,price])=>({invoice_id,sales_type:'Paid',qty:1,price})),
+customers:[{name:'국내사',tax:'과세',country:'South Korea'},{name:'해외사',tax:'영세',country:'Japan'}],today,
+shipMissingEvidence:v=>v.id==='p2'};
+const byKey=list=>Object.fromEntries(list.map(c=>[c.key,c]));
+
+test('checks: B2B 미입금은 취소를 빼고 국내/해외로 나눈다',()=>{
+  assert.equal(typeof CS.checkRows,'function');
+  const c=byKey(M.checks({...base,b2c:null,consign:null,contracts:null,docs:[],approvals:null,sheet:null}));
+  assert.equal(c['b2b-unpaid'].count,2);assert.deepEqual(c['b2b-unpaid'].split,{kr:1,global:1});assert.equal(c['b2b-unpaid'].amount,300);
+  assert.equal(c['b2b-unpaid'].state,'alert');
+  assert.deepEqual(c['b2b-unpaid'].go,{page:'invoices',preset:{pay:'미입금'}});
+  assert.equal(c['b2b-ship-wait'].count,1);assert.deepEqual(c['b2b-ship-wait'].go,{page:'invoices',preset:{pay:'입금완료',ship:'준비중'}});
+  assert.equal(c['b2b-no-evidence'].count,1);
+  assert.equal(c['provisional'].count,1);assert.equal(c['provisional'].amount,3200);
+  assert.equal(c['tax-pending'].count,1,'과세 국내사 주문 u1이 세금 기준 확인 필요');
+  assert.equal(c['b2c-stale'].state,'loading');assert.equal(c['consign'].state,'loading');
+  assert.equal(c['docs'].state,'ok');assert.equal(c['docs'].count,0);
+});
+
+test('checks: B2C 적재 지연은 마지막 적재일이 3일 넘게 지난 채널',()=>{
+  const b2c={kr:[{start:'2026-01-01',end:'2026-06-27'}],us:[{channel:'AMAZON',start:'2026-01-01',end:'2026-06-26'},{channel:'TIKTOK',start:'2026-01-01',end:'2026-06-29'}]};
+  const c=byKey(M.checks({...base,b2c,consign:null,contracts:null,docs:[],approvals:null,sheet:null}));
+  // 국내 06-27은 3일 전 → 지연 아님, Amazon 06-26은 4일 전 → 지연, Shopify는 적재 기록 없음 → 지연
+  assert.equal(c['b2c-stale'].count,2);
+  assert.match(c['b2c-stale'].detail,/Amazon/);assert.match(c['b2c-stale'].detail,/Shopify/);assert.doesNotMatch(c['b2c-stale'].detail,/국내/);
+});
+
+test('checks: 서류 30일, 계약은 Contracts.alerts, 면세점은 확인 필요 줄, 승인 대기, 시트 오류',()=>{
+  const docs=[{customer:'국내사',type:'인증서',exp_date:'2026-07-30'},{customer:'국내사',type:'인증서',exp_date:'2026-07-31'},{customer:'해외사',type:'계약',exp_date:'2026-06-01'},{customer:'해외사',type:'기타',exp_date:null}];
+  const contracts={status:'ready',rows:[{status:'유효',end_date:'2026-09-28'},{status:'유효',end_date:'2026-09-29'},{status:'해지',end_date:'2026-07-01'}]};
+  const approvals={status:'ready',isAdmin:true,requests:[{status:'pending'},{status:'approved'},{status:'pending'}]};
+  const sheet={enabled:true,pending_count:5,failed_count:1,delayed_count:2,missing_count:0,checked_at:'2026-06-30T00:00:00Z',last_synced_at:null,problems:[]};
+  const c=byKey(M.checks({...base,b2c:null,consign:{status:'error',rows:[]},contracts,docs,approvals,sheet}));
+  assert.equal(c['docs'].count,2,'30일째(07-30)와 지난 서류');
+  assert.equal(c['contracts'].count,1,'90일째(09-28)만, 해지 제외');
+  assert.equal(c['consign'].state,'error');
+  assert.equal(c['approvals'].count,2);
+  assert.equal(c['sheet'].count,3);assert.equal(c['sheet'].state,'alert');
+});
+
+test('checks: 권한 없음과 없음 상태',()=>{
+  const sheet={enabled:true,pending_count:0,failed_count:0,delayed_count:0,missing_count:0,checked_at:'2026-06-30T00:00:00Z',last_synced_at:'2026-06-30T00:00:00Z',problems:[]};
+  const c=byKey(M.checks({...base,invoices:[],items:[],b2c:{kr:[{start:'2026-01-01',end:today}],us:M.US_CHANNELS.map(([channel])=>({channel,start:'2026-01-01',end:today}))},
+    consign:{status:'ready',rows:[]},contracts:{status:'ready',rows:[]},docs:[],approvals:{status:'denied'},sheet}));
+  assert.equal(c['approvals'].state,'denied');
+  for(const k of ['b2b-unpaid','b2c-stale','consign','contracts','docs','sheet'])assert.equal(c[k].state,'ok',k);
+});
