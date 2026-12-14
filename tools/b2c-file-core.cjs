@@ -40,7 +40,16 @@ function unzipSingleCsv(buf){
  if(n>100)throw Error('ZIP_TOO_MANY_FILES');
  for(let k=0;k<n;k++){
   if(at+46>buf.length||buf.readUInt32LE(at)!==0x02014b50)throw Error('ZIP_INVALID');
-  const method=buf.readUInt16LE(at+10),size=buf.readUInt32LE(at+20),full=buf.readUInt32LE(at+24),nl=buf.readUInt16LE(at+28),el=buf.readUInt16LE(at+30),cl=buf.readUInt16LE(at+32),local=buf.readUInt32LE(at+42);
+  const method=buf.readUInt16LE(at+10),nl=buf.readUInt16LE(at+28),el=buf.readUInt16LE(at+30),cl=buf.readUInt16LE(at+32);
+  let size=buf.readUInt32LE(at+20),full=buf.readUInt32LE(at+24),local=buf.readUInt32LE(at+42);
+  // ZIP64(Shopify 내보내기가 씀): 0xFFFFFFFF인 값은 추가 칸(0x0001)에 압축 전·압축 후·로컬 위치 순서로 8바이트씩 들어 있다.
+  if(full===0xFFFFFFFF||size===0xFFFFFFFF||local===0xFFFFFFFF){
+   const ex=buf.subarray(at+46+nl,at+46+nl+el);let z=null;
+   for(let p=0;p+4<=ex.length;p+=4+ex.readUInt16LE(p+2))if(ex.readUInt16LE(p)===1){z=ex.subarray(p+4,p+4+ex.readUInt16LE(p+2));break;}
+   if(!z)throw Error('ZIP_INVALID');
+   let q=0;const next=()=>{if(q+8>z.length)throw Error('ZIP_INVALID');const v=Number(z.readBigUInt64LE(q));q+=8;return v;};
+   if(full===0xFFFFFFFF)full=next();if(size===0xFFFFFFFF)size=next();if(local===0xFFFFFFFF)local=next();
+  }
   const name=buf.toString('utf8',at+46,at+46+nl);at+=46+nl+el+cl;
   if(name.endsWith('/')||name.startsWith('__MACOSX/')||!name.toLowerCase().endsWith('.csv'))continue;
   csv.push({method,size,full,local});

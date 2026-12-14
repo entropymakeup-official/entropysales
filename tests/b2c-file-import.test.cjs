@@ -56,6 +56,17 @@ test('Shopify ZIP: 안의 CSV 하나를 읽는다',()=>{
  assert.throws(()=>F.readRows('a.xlsx',Buffer.from('x')),/NEEDS_CSV_OR_ZIP/);
 });
 
+test('Shopify ZIP64: 크기가 추가 칸(0x0001)에 있는 내보내기 파일도 읽는다',()=>{
+ const content=shopifyCsv(),data=Buffer.from(content),comp=zlib.deflateRawSync(data),nm=Buffer.from('orders_export.csv');
+ const local=Buffer.alloc(30);local.writeUInt32LE(0x04034b50,0);local.writeUInt16LE(45,4);local.writeUInt16LE(8,8);local.writeUInt32LE(comp.length,18);local.writeUInt32LE(data.length,22);local.writeUInt16LE(nm.length,26);
+ const ex=Buffer.alloc(20);ex.writeUInt16LE(1,0);ex.writeUInt16LE(16,2);ex.writeBigUInt64LE(BigInt(data.length),4);ex.writeBigUInt64LE(BigInt(comp.length),12);
+ const cd=Buffer.alloc(46);cd.writeUInt32LE(0x02014b50,0);cd.writeUInt16LE(45,4);cd.writeUInt16LE(45,6);cd.writeUInt16LE(8,10);cd.writeUInt32LE(0xFFFFFFFF,20);cd.writeUInt32LE(0xFFFFFFFF,24);cd.writeUInt16LE(nm.length,28);cd.writeUInt16LE(ex.length,30);cd.writeUInt32LE(0,42);
+ const cdOff=30+nm.length+comp.length,eocd=Buffer.alloc(22);eocd.writeUInt32LE(0x06054b50,0);eocd.writeUInt16LE(1,8);eocd.writeUInt16LE(1,10);eocd.writeUInt32LE(46+nm.length+ex.length,12);eocd.writeUInt32LE(cdOff,16);
+ const zip=Buffer.concat([local,nm,comp,cd,nm,ex,eocd]);
+ assert.equal(F.unzipSingleCsv(zip).toString(),content);
+ assert.equal(F.normalizeFile(F.readRows('orders_export.zip',zip)).orders.length,3);
+});
+
 test('TikTok 주문: 설명 행 건너뜀, 품목 할인·환불, 취소 시각 있는 품목은 품목 취소, Canceled는 주문 취소',()=>{
  const r=F.normalizeFile(F.readRows('All order-2026-10-25.csv',Buffer.from(tiktokCsv())));
  assert.equal(r.channel,'TIKTOK');assert.equal(r.errors.length,0);assert.equal(r.orders.length,2);
