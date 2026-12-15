@@ -4,7 +4,7 @@ const {PGlite}=require('@electric-sql/pglite');
 const T=require('../tools/kr-b2c-invoice-import.cjs');
 
 // 가짜 사업자번호·거래처(실제 값 아님)
-const MAP=[{biz:'111-11-11111',seller:'EXT_SICOR',name:'가짜 백화점'},{biz:'2222222222',seller:'10383',name:'가짜 무신사',item_includes:'오프라인'},
+const MAP=[{biz:'111 11 11111',seller:'EXT_SICOR',name:'가짜 백화점'},{biz:'2222222222',seller:'10383',name:'가짜 무신사',item_includes:'오프라인'},
  {biz:'3333333333',seller:'EXT_KAKAO_GIFT',name:'가짜 대행사'}];
 const inv=o=>({id:'20261130-41000033-00000001',type:'SALES',reportingDate:'2026-11-30',issueDate:'2026-12-04',contractorCompanyName:'가짜 백화점',contractorRegNumber:'1111111111',
  contractorName:'홍길동',supplyValue:100000,taxAmount:10000,totalAmount:110000,invoiceKind:'일반',itemSummary:'상품대',note:'가짜 백화점 홍대점',...o});
