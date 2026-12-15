@@ -168,7 +168,8 @@ async function collect({source,account,client,lastOk,today,nowMs,range,dir}){
  }
  if(source==='CAFE24_ITEM'){
   const {start,end}=range||C.lookbackWindow({last:lastOk,today,backDays:59});
-  return {start,end,batches:[{source,rows:C.cafe24Rows(await client.orders(start,end))}]};
+  const orders=await client.orders(start,end);
+  return {start,end,batches:[{source,rows:C.cafe24Rows(orders)},{source:'CAFE24_ORDER',rows:C.cafe24OrderRows(orders)}]};
  }
  if(source==='FASSTO'){
   const {start,end}=range||C.lookbackWindow({last:lastOk,today,backDays:14});
@@ -223,7 +224,7 @@ async function run({dir=defaultDir(),fetch=globalThis.fetch,nowMs=Date.now(),dry
      for(const b of got.batches)for(const part of C.chunk(b.rows,CHUNK)){const r=await rpc('kr_b2c_sync_ingest',{p_source:b.source,p_account:j.account,p_rows:part});for(const k in t)t[k]+=Number(r[k]||0);}
      if(got.commit)got.commit();
     }
-    const label=j.source==='NAVER_SETTLE'?'정산':j.source==='FASSTO'?'출고·품목':j.source==='CAFE24_ITEM'?'품목':'상품주문';
+    const label=j.source==='NAVER_SETTLE'?'정산':j.source==='FASSTO'?'출고·품목':j.source==='CAFE24_ITEM'?'품목·주문':'상품주문';
     const msg=`${label} ${rows}행`+(dryRun?' (미리보기)':` · 새 ${t.new} · 변경 ${t.changed} · 같음 ${t.same}`);
     if(!dryRun)await rpc('kr_b2c_sync_report',{p_source:j.source,p_account:j.account,p_status:'ok',p_start:got.start,p_end:got.end,p_message:msg});
     const line=`${j.source} ${j.account} ${got.start}~${got.end} ${msg}`;log(line);out(line);

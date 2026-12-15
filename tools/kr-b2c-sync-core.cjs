@@ -14,6 +14,9 @@ const FIELDS={
  CAFE24_ITEM:['order_item_code','order_id','order_status','claim_code','product_no','product_code','variant_code','payment_method','market_id','order_place_name',
   'order_date','payment_date','shipped_date','delivered_date','purchase_confirmation_date','cancel_date','refund_date','return_confirmed_date',
   'paid','canceled','quantity','product_price','option_price','additional_discount_price','coupon_discount_price','app_item_discount_amount','payment_amount'],
+ CAFE24_ORDER:['order_id','market_id','order_date','payment_date','cancel_date','paid','canceled',
+  'order_price_amount','shipping_fee','shipping_fee_discount_amount','coupon_shipping_fee_amount','points_spent_amount','credits_spent_amount','naver_point',
+  'coupon_discount_price','membership_discount_amount','set_product_discount_amount','app_discount_amount','market_other_discount_amount','payment_amount'],
  FASSTO_OUT:['slip_no','ord_no','shop_name','sales_channel','out_div','work_status','parcel_name','ord_date','out_date','done_at','has_invoice'],
  FASSTO_ITEM:['slip_no','product_code','quantity'],
 };
@@ -92,6 +95,24 @@ function cafe24Rows(orders){
  return out;
 }
 
+// 카페24 주문 단위 금액(배송비·적립금·예치금·네이버포인트·주문 할인). 결산 매출에서 품목 금액과 함께 쓴다(2026-12-15).
+// 금액은 actual_order_amount(취소·반품 반영 뒤 금액). 개인정보 칸은 읽지 않는다.
+function cafe24OrderRows(orders){
+ const out=[];
+ for(const o of orders||[]){
+  const id=s(o.order_id);if(!id)throw new Error('카페24 주문번호가 없는 응답');
+  const a=o.actual_order_amount||{};
+  out.push({row_key:id,data:{order_id:id,market_id:s(o.market_id),order_date:kstTs(o.order_date),payment_date:kstTs(o.payment_date),cancel_date:kstTs(o.cancel_date),
+   paid:bool(o.paid),canceled:bool(o.canceled),
+   order_price_amount:int(a.order_price_amount),shipping_fee:int(a.shipping_fee),shipping_fee_discount_amount:int(a.shipping_fee_discount_amount),
+   coupon_shipping_fee_amount:int(a.coupon_shipping_fee_amount),points_spent_amount:int(a.points_spent_amount),credits_spent_amount:int(a.credits_spent_amount),
+   naver_point:int(o.naver_point),coupon_discount_price:int(a.coupon_discount_price),membership_discount_amount:int(a.membership_discount_amount),
+   set_product_discount_amount:int(a.set_product_discount_amount),app_discount_amount:int(a.app_discount_amount),
+   market_other_discount_amount:int(a.market_other_discount_amount),payment_amount:int(a.payment_amount)}});
+ }
+ return out;
+}
+
 function fasstoOutRow(x){
  const slip=s(x.slipNo);if(!slip)throw new Error('파스토 출고요청번호가 없는 응답');
  const st=F.statusOf(x);
@@ -128,4 +149,4 @@ function daySlices(start,endDay,nowMs){
 }
 const chunk=(a,n)=>{const o=[];for(let i=0;i<a.length;i+=n)o.push(a.slice(i,i+n));return o;};
 
-module.exports={FIRST_DAY,FIELDS,kstDay,addDays,kstTs,day,naverOrderRow,naverSettleRows,cafe24Rows,fasstoOutRow,fasstoItemRows,window,lookbackWindow,daySlices,chunk};
+module.exports={FIRST_DAY,FIELDS,kstDay,addDays,kstTs,day,naverOrderRow,naverSettleRows,cafe24Rows,cafe24OrderRows,fasstoOutRow,fasstoItemRows,window,lookbackWindow,daySlices,chunk};

@@ -62,6 +62,19 @@ test('cafe24Rows: 품목마다 한 행, 결제수단 배열은 쉼표로',()=>{
  assert.doesNotMatch(JSON.stringify(r),/가짜|a@b\.c/);
 });
 
+test('cafe24OrderRows: 주문마다 한 행, actual_order_amount 금액·네이버포인트, 개인정보 안 읽음',()=>{
+ const o={order_id:'X',market_id:'self',order_date:'2026-11-02T10:00:00+09:00',payment_date:'2026-11-02T10:01:00+09:00',cancel_date:null,paid:'T',canceled:'F',naver_point:'500.00',
+  billing_name:'가짜',buyer_email:'a@b.c',initial_order_amount:{shipping_fee:'9999.00'},
+  actual_order_amount:{order_price_amount:'42000.00',shipping_fee:'3000.00',shipping_fee_discount_amount:'0.00',coupon_shipping_fee_amount:'0.00',points_spent_amount:'2000.00',
+   credits_spent_amount:'0.00',coupon_discount_price:'1000.00',membership_discount_amount:'0.00',set_product_discount_amount:'0.00',app_discount_amount:'0.00',
+   market_other_discount_amount:'0.00',payment_amount:'41500.00'},items:[]};
+ const [r]=C.cafe24OrderRows([o]);
+ assert.equal(r.row_key,'X');assert.deepEqual(Object.keys(r.data).sort(),[...C.FIELDS.CAFE24_ORDER].sort());
+ assert.deepEqual([r.data.shipping_fee,r.data.points_spent_amount,r.data.naver_point,r.data.payment_amount,r.data.paid],[3000,2000,500,41500,true]);
+ assert.doesNotMatch(JSON.stringify(r),/가짜|a@b\.c|9999/);
+ assert.throws(()=>C.cafe24OrderRows([{...o,order_id:''}]),/주문번호/);
+});
+
 test('fasstoOutRow·fasstoItemRows: 출고완료만 done_at, 같은 상품코드 합산',()=>{
  const x={slipNo:'S1',ordNo:'O1',shopNm:'스마트스토어',salChanel:'NAVER',outDiv:'1',wrkStat:'3',parcelNm:'CJ',ordDt:'20261102',outDt:'20261104',updTime:'202611031700',invoiceNo:'123',remark:'가짜 주소'};
  const r=C.fasstoOutRow(x);
@@ -85,7 +98,7 @@ test('window·daySlices·chunk',()=>{
 
 test('FIELDS가 SQL 칸 목록과 같다',()=>{
  const sql=fs.readFileSync(path.join(__dirname,'../sql/kr-b2c-sync.sql'),'utf8');
- const got={};for(const m of sql.matchAll(/\('(NAVER_ORDER|NAVER_SETTLE|CAFE24_ITEM|FASSTO_OUT|FASSTO_ITEM)','([a-z_]+)','(text|int|date|ts|bool)'\)/g))(got[m[1]]??=[]).push(m[2]);
+ const got={};for(const m of sql.matchAll(/\('(NAVER_ORDER|NAVER_SETTLE|CAFE24_ITEM|CAFE24_ORDER|FASSTO_OUT|FASSTO_ITEM)','([a-z_]+)','(text|int|date|ts|bool)'\)/g))(got[m[1]]??=[]).push(m[2]);
  for(const k of Object.keys(C.FIELDS))assert.deepEqual([...C.FIELDS[k]].sort(),got[k].sort(),k);
 });
 
@@ -186,8 +199,8 @@ test('run: 한 출처 실패는 기록하고 나머지는 계속, 묶음은 500�
  assert.equal(r.status,'error');
  const rep=db.calls.filter(c=>c.fn==='kr_b2c_sync_report').map(c=>[c.args.p_account,c.args.p_status,c.args.p_message]);
  assert.deepEqual(rep.map(r=>[r[0],r[1]]),[['mall-a','error'],['mall-b','ok']]);
- assert.match(rep[0][2],/^카페24 재연결 필요\(mall-a\)/);assert.match(rep[1][2],/^품목 1201행 · 새 1201/);
- assert.deepEqual(db.calls.filter(c=>c.fn==='kr_b2c_sync_ingest').map(c=>c.args.p_rows.length),[500,500,201]);
+ assert.match(rep[0][2],/^카페24 재연결 필요\(mall-a\)/);assert.match(rep[1][2],/^품목·주문 1202행 · 새 1202/);
+ assert.deepEqual(db.calls.filter(c=>c.fn==='kr_b2c_sync_ingest').map(c=>c.args.p_rows.length),[500,500,201,1],'품목 1201행 + 주문 1행');
  assert.ok(out.some(l=>l.includes('mall-a') && l.includes('재연결')));
 });
 

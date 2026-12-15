@@ -5,13 +5,13 @@
 begin;
 
 create table if not exists erp.kr_b2c_source_fields (
- source_code text not null check (source_code in ('NAVER_ORDER','NAVER_SETTLE','CAFE24_ITEM','FASSTO_OUT','FASSTO_ITEM')),
+ source_code text not null check (source_code in ('NAVER_ORDER','NAVER_SETTLE','CAFE24_ITEM','CAFE24_ORDER','FASSTO_OUT','FASSTO_ITEM')),
  field_name text not null check (field_name ~ '^[a-z][a-z0-9_]{0,40}$'),
  field_type text not null check (field_type in ('text','int','date','ts','bool')),
  primary key (source_code, field_name)
 );
 create table if not exists erp.kr_b2c_source_rows (
- source_code text not null check (source_code in ('NAVER_ORDER','NAVER_SETTLE','CAFE24_ITEM','FASSTO_OUT','FASSTO_ITEM')),
+ source_code text not null check (source_code in ('NAVER_ORDER','NAVER_SETTLE','CAFE24_ITEM','CAFE24_ORDER','FASSTO_OUT','FASSTO_ITEM')),
  account_code text not null check (account_code ~ '^[a-z0-9][a-z0-9-]{0,39}$'),
  row_key text not null check (length(row_key) between 1 and 200),
  data jsonb not null check (jsonb_typeof(data) = 'object'),
@@ -68,6 +68,12 @@ insert into erp.kr_b2c_source_fields(source_code, field_name, field_type) values
  ('CAFE24_ITEM','paid','bool'),('CAFE24_ITEM','canceled','bool'),
  ('CAFE24_ITEM','quantity','int'),('CAFE24_ITEM','product_price','int'),('CAFE24_ITEM','option_price','int'),('CAFE24_ITEM','additional_discount_price','int'),
  ('CAFE24_ITEM','coupon_discount_price','int'),('CAFE24_ITEM','app_item_discount_amount','int'),('CAFE24_ITEM','payment_amount','int'),
+ ('CAFE24_ORDER','order_id','text'),('CAFE24_ORDER','market_id','text'),('CAFE24_ORDER','order_date','ts'),('CAFE24_ORDER','payment_date','ts'),('CAFE24_ORDER','cancel_date','ts'),
+ ('CAFE24_ORDER','paid','bool'),('CAFE24_ORDER','canceled','bool'),
+ ('CAFE24_ORDER','order_price_amount','int'),('CAFE24_ORDER','shipping_fee','int'),('CAFE24_ORDER','shipping_fee_discount_amount','int'),('CAFE24_ORDER','coupon_shipping_fee_amount','int'),
+ ('CAFE24_ORDER','points_spent_amount','int'),('CAFE24_ORDER','credits_spent_amount','int'),('CAFE24_ORDER','naver_point','int'),
+ ('CAFE24_ORDER','coupon_discount_price','int'),('CAFE24_ORDER','membership_discount_amount','int'),('CAFE24_ORDER','set_product_discount_amount','int'),
+ ('CAFE24_ORDER','app_discount_amount','int'),('CAFE24_ORDER','market_other_discount_amount','int'),('CAFE24_ORDER','payment_amount','int'),
  ('FASSTO_OUT','slip_no','text'),('FASSTO_OUT','ord_no','text'),('FASSTO_OUT','shop_name','text'),('FASSTO_OUT','sales_channel','text'),
  ('FASSTO_OUT','out_div','text'),('FASSTO_OUT','work_status','text'),('FASSTO_OUT','parcel_name','text'),
  ('FASSTO_OUT','ord_date','date'),('FASSTO_OUT','out_date','date'),('FASSTO_OUT','done_at','ts'),('FASSTO_OUT','has_invoice','bool'),
@@ -218,6 +224,20 @@ create or replace view erp.kr_b2c_cafe24_order_items as
   revision, first_seen_at, updated_at
  from erp.kr_b2c_source_rows where source_code = 'CAFE24_ITEM';
 
+create or replace view erp.kr_b2c_cafe24_orders as
+ select account_code as mall_id, row_key as order_id, data->>'market_id' as market_id,
+  (data->>'order_date')::timestamptz as order_date, (data->>'payment_date')::timestamptz as payment_date, (data->>'cancel_date')::timestamptz as cancel_date,
+  (data->>'paid')::boolean as paid, (data->>'canceled')::boolean as canceled,
+  (data->>'order_price_amount')::bigint as order_price_amount, (data->>'shipping_fee')::bigint as shipping_fee,
+  (data->>'shipping_fee_discount_amount')::bigint as shipping_fee_discount_amount, (data->>'coupon_shipping_fee_amount')::bigint as coupon_shipping_fee_amount,
+  (data->>'points_spent_amount')::bigint as points_spent_amount, (data->>'credits_spent_amount')::bigint as credits_spent_amount,
+  (data->>'naver_point')::bigint as naver_point, (data->>'coupon_discount_price')::bigint as coupon_discount_price,
+  (data->>'membership_discount_amount')::bigint as membership_discount_amount, (data->>'set_product_discount_amount')::bigint as set_product_discount_amount,
+  (data->>'app_discount_amount')::bigint as app_discount_amount, (data->>'market_other_discount_amount')::bigint as market_other_discount_amount,
+  (data->>'payment_amount')::bigint as payment_amount,
+  revision, first_seen_at, updated_at
+ from erp.kr_b2c_source_rows where source_code = 'CAFE24_ORDER';
+
 create or replace view erp.kr_b2c_fassto_outbounds as
  select account_code, row_key as slip_no, data->>'ord_no' as ord_no, data->>'shop_name' as shop_name, data->>'sales_channel' as sales_channel,
   data->>'out_div' as out_div, data->>'work_status' as work_status, data->>'parcel_name' as parcel_name,
@@ -229,7 +249,7 @@ create or replace view erp.kr_b2c_fassto_outbound_items as
  select account_code, data->>'slip_no' as slip_no, data->>'product_code' as product_code, (data->>'quantity')::bigint as quantity, revision, updated_at
  from erp.kr_b2c_source_rows where source_code = 'FASSTO_ITEM';
 
-revoke all on erp.kr_b2c_naver_product_orders, erp.kr_b2c_naver_settlements, erp.kr_b2c_cafe24_order_items,
+revoke all on erp.kr_b2c_naver_product_orders, erp.kr_b2c_naver_settlements, erp.kr_b2c_cafe24_order_items, erp.kr_b2c_cafe24_orders,
  erp.kr_b2c_fassto_outbounds, erp.kr_b2c_fassto_outbound_items from public, anon, authenticated;
 revoke all on function erp.kr_b2c_value_ok(text, jsonb), erp.kr_b2c_sync_summary() from public, anon, authenticated;
 revoke all on function public.kr_b2c_sync_ingest(text, text, text, jsonb), public.kr_b2c_sync_report(text, text, text, text, date, date, text),
