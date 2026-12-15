@@ -156,3 +156,25 @@ test('checks: 가발주 금액은 amount_override를 따른다(B2B 대시보드�
   const c=byKey(M.checks({...base,invoices:[base.invoices[5]],items:it,b2c:null,consign:null,contracts:null,docs:[],approvals:null,sheet:null,drive:{status:'ready'}}));
   assert.equal(c['provisional'].amount,777);
 });
+
+test('splitRange: 분기 단위로 나누고 끝은 오늘까지',()=>{
+  assert.deepEqual(M.splitRange('2026-01-01','2026-12-15'),[
+    {p_start:'2026-01-01',p_end:'2026-03-31'},{p_start:'2026-04-01',p_end:'2026-06-30'},
+    {p_start:'2026-07-01',p_end:'2026-09-30'},{p_start:'2026-10-01',p_end:'2026-12-15'}]);
+  assert.deepEqual(M.splitRange('2026-01-01','2026-01-01'),[{p_start:'2026-01-01',p_end:'2026-01-01'}]);
+  assert.deepEqual(M.splitRange('2025-01-01','2025-12-31').length,4);
+});
+
+test('mergeParts: 조각을 합친 결과가 한 번에 부른 것과 같은 실적',()=>{
+  const a={...krData,range:{start:'2026-01-01',end:'2026-03-31'},daily:[{d:'2026-03-02',s:'S1',rev:500,refund:0,orders:1,zero:0,canceled:0,units:1}],loaded_at:'2026-12-01'};
+  const b={...krData,range:{start:'2026-04-01',end:'2026-06-30'},daily:[{d:'2026-04-02',s:'S1',rev:300,refund:0,orders:1,zero:0,canceled:0,units:1}],loaded_at:'2026-12-03'};
+  const m=M.mergeParts([a,b],'2026-01-01','2026-06-30');
+  assert.deepEqual(m.range,{start:'2026-01-01',end:'2026-06-30'});
+  assert.equal(m.daily.length,2);
+  assert.equal(m.loaded_at,'2026-12-03');
+  assert.deepEqual(m.coverage,krData.coverage);
+  const p=M.performance({invoices,items,customers,year:'2026',today:'2026-06-30',krData:m,usData:null});
+  assert.equal(p.krB2c.total,800);
+  assert.equal(p.krB2c.byMonth['2026-03'],500);
+  assert.equal(p.krB2c.byMonth['2026-04'],300);
+});
