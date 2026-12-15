@@ -36,7 +36,7 @@ test('logistics.html: 대시보드 앱 없이 물류 화면만 불러오고, 순
  const html=read('logistics.html');
  assert.ok(!html.includes('location.replace'),'더 이상 대시보드로 넘기지 않는다');
  assert.ok(!html.includes('app.js'),'영업 대시보드 앱은 불러오지 않는다');
- const order=['https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2','https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js',
+ const order=['https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2','https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js',
   'style.css?v=','logistics.css?v=','logistics-model.js?v=','fassto-forms.js?v=','logistics.js?v=','logistics-standalone.js?v=','LogisticsStandalone.boot('];
  let at=-1;for(const s of order){const i=html.indexOf(s);assert.ok(i>at,`${s} 순서`);at=i;}
  for(const id of ['lg-login','lg-login-btn','lg-login-error','lg-shell','lg-user','lg-logout','page-title','topbar-actions','content','toast'])
