@@ -60,6 +60,7 @@
 설계: `docs/superpowers/specs/2026-12-08-kr-b2c-auto-collection-design.md`.
 - API 수집기 `tools/kr-b2c-sync.cjs`: 작업 스케줄러 `Entropy KR B2C Sync`가 매일 08:00에 스마트스토어(상품주문 상태·발송일·반품/취소 완료, 건별정산)·카페24(주문 품목)·파스토(출고·품목)를 받아 `erp.kr_b2c_source_rows`에 넣는다. 출처별 보기: `erp.kr_b2c_naver_product_orders`, `erp.kr_b2c_naver_settlements`, `erp.kr_b2c_cafe24_order_items`, `erp.kr_b2c_fassto_outbounds`, `erp.kr_b2c_fassto_outbound_items`.
 - 키는 이미 저장된 DPAPI 파일(`%LOCALAPPDATA%\BG-ERP\NaverCommerce`, `\Cafe24`)과 파스토 동기화 설정, DB 열쇠는 글로벌 B2C 설정을 같이 쓴다. 카페24 토큰은 실행할 때마다 갱신된다(2주 안에 한 번도 안 돌면 재연결 필요: 국내B2C_매출인식 `run-cafe24.ps1 install <몰>`).
+- 카페24는 같은 호출에서 주문 단위 금액도 `CAFE24_ORDER`로 받는다(보기: `erp.kr_b2c_cafe24_orders`, 2026-12-15). 배송비·배송비 할인, 적립금(`points_spent_amount`), 예치금(`credits_spent_amount`), 네이버포인트, 주문 할인, 결제금액이다. 결산 매출에서 배송비(매출)·적립금(차감)을 계산할 때 쓴다(경영지원 12/10 회신). 운영 DB는 `sql/kr-b2c-cafe24-order.sql`을 먼저 적용한다.
 - 이지어드민: 브라우저 예약 작업(`tools/kr-b2c-ezadmin-routine.txt`)이 평일 09:00에 발주일 기준 최근 45일 파일을 받아 위 '자료 넣기'와 같은 적재기로 넣는다. 로그인이 풀려 있으면 DM만 보낸다.
 - 확인: `node tools/kr-b2c-sync.cjs --status`(실패한 출처만 보여 줌). 손으로 돌리기: `node tools/kr-b2c-sync.cjs --source CAFE24_ITEM`, 미리보기: `--dry-run --start 2026-11-01 --end 2026-11-30`(결과는 `%USERPROFILE%\.entropy-kr-b2c-sync\dry-run\`).
 - 실패 알림은 이지어드민 예약 작업이 API 수집 결과까지 묶어 이상윤 DM 한 통으로 보낸다.
