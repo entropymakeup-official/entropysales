@@ -158,3 +158,21 @@ test('글을 만들다 오류가 나는 행이 있어도 다른 행은 계속 �
   assert.equal((await t.db.query('select slack_state_code from logistics_requests where id=$1',[bad.id])).rows[0].slack_state_code,'failed');
  }finally{await t.db.close();}
 });
+
+test('유형 국내 B2C 추가 SQL: 예전 제약에 적용(두 번)하면 국내 B2C 요청이 저장되고 슬랙 알림에 [국내 B2C]로 나간다',async()=>{
+ const t=await setup();
+ try{
+  await t.system();
+  await t.db.exec(`alter table logistics_requests drop constraint logistics_requests_type_code_check;
+   alter table logistics_requests add constraint logistics_requests_type_code_check check (type_code in ('b2b','sample','quick','seeding','cs','return','etc'))`);
+  const mig=fs.readFileSync(path.join(__dirname,'../sql','logistics-type-domestic-b2c.sql'),'utf8');
+  await t.db.exec(mig);await t.db.exec(mig);
+  await t.login(1);
+  await t.db.query(`insert into logistics_requests(type_code,title_text,team_code,counterparty_text,ship_mode_code) values ('domestic_b2c','스마트스토어 교환 발송','domestic','가짜 고객','parcel')`);
+  await assert.rejects(()=>t.db.query(`insert into logistics_requests(type_code,title_text,team_code,counterparty_text,ship_mode_code) values ('b2c','x','domestic','c','parcel')`),/type_code_check/);
+  await t.flush();
+  const [c]=await t.calls();
+  assert.match(c.body.text,/\[국내 B2C\] 스마트스토어 교환 발송/);
+  assert.match(c.body.text,/· 택배/);
+ }finally{await t.db.close();}
+});

@@ -487,18 +487,18 @@ test('대시보드: 메뉴는 go(\'logistics\') 탭이고, 스크립트·스타�
  assert.ok(index.includes(`<div class="ni" onclick="go('logistics')" id="nav-logistics"><i class="ti ti-truck"></i>물류 요청</div>`));
  assert.ok(!index.includes('href="logistics.html"'));
  assert.ok(index.includes('<link rel="stylesheet" href="logistics.css?v=20261123-standalone-1">'));
- const iModel=index.indexOf('<script src="logistics-model.js?v=20261204-sales-channel-1"></script>'),iForms=index.indexOf('<script src="fassto-forms.js?v=20261123-standalone-1"></script>'),iPage=index.indexOf('<script src="logistics.js?v=20261204-sales-channel-1"></script>');
- const iXlsx=index.indexOf('<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>');
+ const iModel=index.indexOf('<script src="logistics-model.js?v=20261215-domestic-b2c"></script>'),iForms=index.indexOf('<script src="fassto-forms.js?v=20261123-standalone-1"></script>'),iPage=index.indexOf('<script src="logistics.js?v=20261215-domestic-b2c"></script>');
+ const iXlsx=index.indexOf('<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>');
  const iApp=index.indexOf('<script src="app.js?v='),iMount=index.indexOf("globalThis.logistics=LogisticsPage.mountTab({document,client:sb,onMessage:m=>toast(m),pageUrl:'logistics.html'});");
  assert.ok(iXlsx>0&&iXlsx<iModel&&iModel<iForms&&iForms<iPage&&iPage<iApp&&iApp<iMount);
- assert.equal((index.match(/xlsx[^"]*\.js/g)||[]).length,1); // 브라우저 엑셀 라이브러리는 기존 SheetJS 0.18.5 하나뿐
+ assert.equal((index.match(/xlsx[^"]*\.js/g)||[]).length,1); // 브라우저 엑셀 라이브러리는 SheetJS 0.20.3 하나뿐
  const app=fs.readFileSync(path.join(__dirname,'../app.js'),'utf8');
  assert.ok(app.includes("if(page!=='logistics')globalThis.logistics?.hide();"));
  assert.ok(app.includes("if(page==='logistics'){document.getElementById('page-title').textContent='물류 요청';globalThis.logistics?.show();return;}"));
  assert.equal((app.match(/if\(!await loadAll\(\)\)return;\n\s*goStartPage\(\);/g)||[]).length,2);
  const pkg=JSON.parse(fs.readFileSync(path.join(__dirname,'../package.json'),'utf8'));
  assert.match(pkg.scripts.check,/node --check logistics-model\.js && node --check logistics\.js && node --check logistics-standalone\.js && node --check fassto-forms\.js && node --check tools\/fassto-stock-json\.cjs/);
- assert.equal(pkg.devDependencies.xlsx,'0.18.5');
+ assert.equal(pkg.devDependencies.xlsx,'https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz'); // npm에는 0.18.5 뒤 고친 판이 없어 SheetJS 공식 배포를 쓴다(보안 경고 GHSA-4r6h-8v6p-xvw6)
  assert.ok(fs.existsSync(path.join(__dirname,'../LOGISTICS.md')));
 });
 
@@ -507,7 +507,7 @@ test('대시보드: 첫 화면은 주소에 logistics가 있으면 물류 요청
  const app=fs.readFileSync(path.join(__dirname,'../app.js'),'utf8');
  const start=app.indexOf('function goStartPage(){'),end=app.indexOf('\n}\n',start)+3;
  const run=id=>{const log=[];const c={go:p=>log.push('go:'+p),globalThis:{logistics:{takeUrlRequest:()=>id,openRequest:x=>log.push('open:'+x)}}};vm.createContext(c);vm.runInContext(app.slice(start,end)+';goStartPage();',c);return log;};
- assert.deepEqual(run(null),['go:dash']);
+ assert.deepEqual(run(null),['go:overview']);
  assert.deepEqual(run(''),['go:logistics']);
  assert.deepEqual(run('r1'),['go:logistics','open:r1']);
 });
@@ -1027,3 +1027,19 @@ test('매출 구분: 입력 창에서 고르고, 목록·상세에 보이며, �
  assert.match(detail,/<dt>매출 구분<\/dt><dd>매출 아님<\/dd>/);
  assert.ok(detail.includes('매출 구분: 미분류 → 매출 아님'));
 });
+
+test('mountTab: 유형을 국내 B2C로 고르면 매출 구분이 국내 B2C로 바뀌고, 그 뒤 매출 아님으로 바꿀 수 있다',async()=>{
+ const t=setup({rows:[],handler:q=>stockHandler(q)});
+ await t.page.show();click(t.d,{act:'new'});
+ const sel=t.d.document.getElementById('lg-f-sales_channel_code');sel.value='';
+ t.d.els.content.onchange({target:{name:'type_code',value:'domestic_b2c',dataset:{}}});
+ assert.equal(sel.value,'domestic_b2c');
+ sel.value='none'; // 무상 건
+ t.d.els.content.onchange({target:{name:'sales_channel_code',value:'none',dataset:{}}});
+ assert.equal(sel.value,'none');
+ t.d.els.content.onchange({target:{name:'type_code',value:'sample',dataset:{}}}); // 다른 유형은 건드리지 않는다
+ assert.equal(sel.value,'none');
+ assert.ok(t.d.els['lg-form'].innerHTML.includes('<option value="domestic_b2c">국내 B2C</option>'));
+ assert.ok(t.d.els['lg-form'].innerHTML.includes('국내 B2C는 소비자 판매 출고, 교환·재발송은 CS·교체')); // 유형 고르는 기준 안내
+});
+

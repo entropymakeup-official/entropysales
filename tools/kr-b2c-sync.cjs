@@ -234,8 +234,14 @@ async function run({dir=defaultDir(),fetch=globalThis.fetch,nowMs=Date.now(),dry
     if(!dryRun){try{await rpc('kr_b2c_sync_report',{p_source:j.source,p_account:j.account,p_status:'error',p_start:null,p_end:null,p_message:msg});}catch(e2){log('실패 기록 실패: '+e2.message);}}
    }
   }
+  // 이지어드민을 거치지 않은 스마트스토어·자사몰 주문을 방금 받은 원자료로 채운다(sql/kr-b2c-raw-fill.sql).
+  let fill=null;
+  if(!dryRun&&results.some(r=>r.status==='ok'&&r.source!=='FASSTO')){
+   try{fill=await rpc('kr_b2c_fill_from_raw',{});const line=`보완 행 채움: 스마트스토어 새 ${fill.naver.new}·변경 ${fill.naver.changed} / 자사몰 새 ${fill.cafe24.new}·변경 ${fill.cafe24.changed}·삭제 ${fill.cafe24.removed}`;log(line);out(line);}
+   catch(e){const msg='보완 행 채우기 실패: '+String(e&&e.message||e).slice(0,250);log(msg);out(msg);results.push({source:'FILL',account:'-',status:'error',error:msg});}
+  }
   const bad=results.some(r=>r.status==='error');
-  return {status:bad?'error':'ok',results};
+  return {status:bad?'error':'ok',results,fill};
  }catch(e){const msg=String(e&&e.message||e).slice(0,300);log('실패: '+msg);out('실패: '+msg);return {status:'error',error:msg,results};}
  finally{release();}
 }

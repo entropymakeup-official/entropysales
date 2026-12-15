@@ -18,7 +18,7 @@ create table if not exists public.logistics_people (
 
 create table if not exists public.logistics_requests (
  id uuid primary key default gen_random_uuid(),
- type_code text not null check (type_code in ('b2b','sample','quick','seeding','cs','return','etc')),
+ type_code text not null check (type_code in ('b2b','domestic_b2c','sample','quick','seeding','cs','return','etc')),
  title_text text not null check (length(btrim(title_text)) between 1 and 80),
  team_code text not null check (team_code in ('global','domestic','marketing','cs','etc')),
  requester_email text not null,

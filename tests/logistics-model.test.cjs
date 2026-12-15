@@ -108,3 +108,11 @@ test('DB가 돌려준 입력값 오류(정수·날짜·check)는 읽기 쉬운 �
  assert.equal(M.errorMessage({message:'new row for relation "logistics_request_items" violates check constraint "x"'}),want);
  assert.equal(M.errorMessage({message:'boom'}),'저장하지 못했어요: boom');
 });
+
+test('유형 국내 B2C: 목록에 있고, 고르면 매출 구분 기본값은 국내 B2C',()=>{
+ assert.equal(M.TYPES.domestic_b2c,'국내 B2C');
+ assert.deepEqual(Object.keys(M.TYPES),['b2b','domestic_b2c','sample','quick','seeding','cs','return','etc']);
+ assert.equal(M.channelForType('domestic_b2c'),'domestic_b2c');
+ assert.equal(M.channelForType('sample'),null);
+ assert.equal(M.needsOverseas({type_code:'domestic_b2c',ship_mode_code:'parcel'}),false);
+});

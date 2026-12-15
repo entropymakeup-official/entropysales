@@ -2,10 +2,13 @@
 'use strict';
 // 물류 요청 대시보드의 상태 규칙과 입력 검증. 같은 규칙을 DB 트리거(sql/logistics.sql)가 최종 판정한다.
 
-const TYPES={b2b:'B2B출고',sample:'샘플',quick:'퀵',seeding:'마케팅·시딩',cs:'CS·교체',return:'회송·재입고',etc:'기타'};
+const TYPES={b2b:'B2B출고',domestic_b2c:'국내 B2C',sample:'샘플',quick:'퀵',seeding:'마케팅·시딩',cs:'CS·교체',return:'회송·재입고',etc:'기타'};
 const TEAMS={global:'글로벌',domestic:'국내',marketing:'마케팅·크리에이티브',cs:'CS',etc:'기타'};
 // 매출 구분: 해외 B2B만 배송요청 점검(주문·입금 확인)이 본다. 샘플·시딩·CS·회송처럼 매출이 아니면 '매출 아님'.
 const CHANNELS={global_b2b:'해외 B2B',domestic_b2b:'국내 B2B',global_b2c:'해외 B2C',domestic_b2c:'국내 B2C',none:'매출 아님'};
+// 유형을 고르면 매출 구분 기본값을 넣는다. 국내 B2C는 '국내 B2C'(무상 건은 사용자가 '매출 아님'으로 바꾼다).
+const TYPE_DEFAULT_CHANNEL={domestic_b2c:'domestic_b2c'};
+const channelForType=t=>TYPE_DEFAULT_CHANNEL[t]||null;
 const SHIP_MODES={parcel:'택배',quick:'퀵',air:'Air',ocean:'Ocean',direct:'직납',express:'해외특송',etc:'기타'};
 const STATUSES={requested:'요청',accepted:'접수',preparing:'준비중',shipped:'출고완료',on_hold:'보류',canceled:'취소'};
 const PACKING={waiting:'대기',done:'작성완료',replied:'거래처회신'};
@@ -115,6 +118,6 @@ function errorMessage(err){
  return '저장하지 못했어요: '+msg;
 }
 
-return {TYPES,TEAMS,CHANNELS,SHIP_MODES,STATUSES,PACKING,FILE_KINDS,OPEN,CLOSED,LIMITS,esc,kstToday,isDate,isHandler,transitionAllowed,checkTransition,allowedNext,
+return {TYPES,TEAMS,CHANNELS,channelForType,SHIP_MODES,STATUSES,PACKING,FILE_KINDS,OPEN,CLOSED,LIMITS,esc,kstToday,isDate,isHandler,transitionAllowed,checkTransition,allowedNext,
  validateDraft,toInsertRow,needsOverseas,isLate,sortRequests,filterTab,search,safeFileName,errorMessage};
 });
