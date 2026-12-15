@@ -13,5 +13,6 @@ exclude:
   - tests
   - sql
   - tools
+  - mcp
   - outbound-sheet-sync
   - node_modules
