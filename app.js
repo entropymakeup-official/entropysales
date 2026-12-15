@@ -1089,6 +1089,14 @@ async function uploadInvDoc(input){toast('파일 연결은 관리자 승인이 �
 async function deleteInvDoc(invId,name){toast('기존 파일의 직접 삭제는 중지됐습니다. 승인 절차를 지원하는 Drive 증빙 연결을 사용해 주세요.');}
 
 // ─── INVOICES ───
+// 영업 전체 대시보드 점검 칸에서 온 이동: 고른 쪽 주문·인보이스를 열고 입금·출고 필터를 미리 고른다.
+function openInvoices(region,preset={}){
+  go('invoices',region);
+  const pay=document.getElementById('fi-pay'),sh=document.getElementById('fi-sh');
+  if(pay)pay.value=preset.pay||'';
+  if(sh)sh.value=preset.ship||'';
+  filterInv();
+}
 function renderInvoices(){
   loadDriveDocs();
   globalThis.invoiceSheetStatus?.refresh();
