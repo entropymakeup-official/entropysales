@@ -487,7 +487,7 @@ test('대시보드: 메뉴는 go(\'logistics\') 탭이고, 스크립트·스타�
  assert.ok(index.includes(`<div class="ni" onclick="go('logistics')" id="nav-logistics"><i class="ti ti-truck"></i>물류 요청</div>`));
  assert.ok(!index.includes('href="logistics.html"'));
  assert.ok(index.includes('<link rel="stylesheet" href="logistics.css?v=20261123-standalone-1">'));
- const iModel=index.indexOf('<script src="logistics-model.js?v=20261204-sales-channel-1"></script>'),iForms=index.indexOf('<script src="fassto-forms.js?v=20261123-standalone-1"></script>'),iPage=index.indexOf('<script src="logistics.js?v=20261204-sales-channel-1"></script>');
+ const iModel=index.indexOf('<script src="logistics-model.js?v=20261215-domestic-b2c"></script>'),iForms=index.indexOf('<script src="fassto-forms.js?v=20261123-standalone-1"></script>'),iPage=index.indexOf('<script src="logistics.js?v=20261215-domestic-b2c"></script>');
  const iXlsx=index.indexOf('<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>');
  const iApp=index.indexOf('<script src="app.js?v='),iMount=index.indexOf("globalThis.logistics=LogisticsPage.mountTab({document,client:sb,onMessage:m=>toast(m),pageUrl:'logistics.html'});");
  assert.ok(iXlsx>0&&iXlsx<iModel&&iModel<iForms&&iForms<iPage&&iPage<iApp&&iApp<iMount);
@@ -1027,3 +1027,19 @@ test('매출 구분: 입력 창에서 고르고, 목록·상세에 보이며, �
  assert.match(detail,/<dt>매출 구분<\/dt><dd>매출 아님<\/dd>/);
  assert.ok(detail.includes('매출 구분: 미분류 → 매출 아님'));
 });
+
+test('mountTab: 유형을 국내 B2C로 고르면 매출 구분이 국내 B2C로 바뀌고, 그 뒤 매출 아님으로 바꿀 수 있다',async()=>{
+ const t=setup({rows:[],handler:q=>stockHandler(q)});
+ await t.page.show();click(t.d,{act:'new'});
+ const sel=t.d.document.getElementById('lg-f-sales_channel_code');sel.value='';
+ t.d.els.content.onchange({target:{name:'type_code',value:'domestic_b2c',dataset:{}}});
+ assert.equal(sel.value,'domestic_b2c');
+ sel.value='none'; // 무상 건
+ t.d.els.content.onchange({target:{name:'sales_channel_code',value:'none',dataset:{}}});
+ assert.equal(sel.value,'none');
+ t.d.els.content.onchange({target:{name:'type_code',value:'sample',dataset:{}}}); // 다른 유형은 건드리지 않는다
+ assert.equal(sel.value,'none');
+ assert.ok(t.d.els['lg-form'].innerHTML.includes('<option value="domestic_b2c">국내 B2C</option>'));
+ assert.ok(t.d.els['lg-form'].innerHTML.includes('국내 B2C는 소비자 판매 출고, 교환·재발송은 CS·교체')); // 유형 고르는 기준 안내
+});
+

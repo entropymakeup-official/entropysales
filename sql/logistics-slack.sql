@@ -17,7 +17,7 @@ $$;
 create or replace function approval_private.logistics_slack_text(p_request uuid, p_event text, p_payload jsonb) returns text
 language plpgsql stable security definer set search_path='' as $$
 declare
- v_type text := case p_payload->>'type_code' when 'b2b' then 'B2B출고' when 'sample' then '샘플' when 'quick' then '퀵' when 'seeding' then '마케팅·시딩'
+ v_type text := case p_payload->>'type_code' when 'b2b' then 'B2B출고' when 'domestic_b2c' then '국내 B2C' when 'sample' then '샘플' when 'quick' then '퀵' when 'seeding' then '마케팅·시딩'
   when 'cs' then 'CS·교체' when 'return' then '회송·재입고' else '기타' end;
  v_mode text := case p_payload->>'ship_mode_code' when 'parcel' then '택배' when 'quick' then '퀵' when 'air' then 'Air' when 'ocean' then 'Ocean'
   when 'direct' then '직납' when 'express' then '해외특송' else '기타' end;
