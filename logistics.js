@@ -356,7 +356,7 @@ function renderForm(d,ctx){
  return `<form class="lg-form" data-form="${edit?'edit':'create'}" novalidate><header class="lg-dh"><h2>${edit?'요약 수정':'새 물류 요청'}</h2><button type="button" class="btn" data-act="close-form">닫기</button></header>`
  +`<div class="lg-form-grid">${fg('type_code','유형',`<select ${id('type_code')}>${opt({'':'선택',...M.TYPES},d.type_code||'')}</select>`)}`
   +fg('team_code','요청팀',`<select ${id('team_code')}>${opt({'':'선택',...M.TEAMS},d.team_code||'')}</select>`)
- +fg('sales_channel_code','매출 구분 <small>샘플·시딩·CS·회송은 매출 아님</small>',`<select ${id('sales_channel_code')}>${opt({'':'선택',...M.CHANNELS},d.sales_channel_code||'')}</select>`)
+ +fg('sales_channel_code','매출 구분 <small>샘플·시딩·CS·회송은 매출 아님 · 국내 B2C 무상 건도 매출 아님</small>',`<select ${id('sales_channel_code')}>${opt({'':'선택',...M.CHANNELS},d.sales_channel_code||'')}</select>`)
  +fg('title_text','제목',`<input ${id('title_text')} maxlength="${M.LIMITS.title}" value="${esc(d.title_text)}" placeholder="예: 비주그룹 11월 2차 출고">`,true)
  +fg('counterparty_text','거래처·수신처',`<input ${id('counterparty_text')} maxlength="${M.LIMITS.counterparty}" value="${esc(d.counterparty_text)}">`,true)
  +fg('want_date','희망 출고일 <small>비워 두면 미정</small>',`<input type="date" ${id('want_date')} value="${esc(d.want_date)}">`)
@@ -738,6 +738,7 @@ function mountTab({document,client,onMessage=()=>{},now=()=>Date.now(),confirm=m
  function onChange(e){
   const t=e.target;
   if(t?.dataset?.act==='file')return uploadFile(t);
+  if(t?.name==='type_code'){const ch=M.channelForType(t.value),sel=$('lg-f-sales_channel_code');if(ch&&sel)sel.value=ch;}
   if(t?.name==='type_code'||t?.name==='ship_mode_code'){
    const fs=$('lg-f-overseas');if(fs)fs.hidden=!M.needsOverseas({type_code:$('lg-f-type_code')?.value,ship_mode_code:$('lg-f-ship_mode_code')?.value});
   }

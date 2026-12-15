@@ -250,3 +250,11 @@ test('매출 구분: 기존 요청은 규칙으로만 채우고, 새 요청은 �
   assert.deepEqual(h,[{from_text:'',to_text:'domestic_b2b',changed_by_text:'handler@entropymakeup.com'}]);
  }finally{await db.close();}
 });
+
+test('유형 국내 B2C 추가 SQL: 다시 실행해도 안전, 국내 B2C 저장 가능, 모르는 유형은 거절, 슬랙 문구 함수는 logistics-slack.sql과 같다',()=>{
+ const mig=read('logistics-type-domestic-b2c.sql'),slack=read('logistics-slack.sql');
+ const fn=s=>s.match(/create or replace function approval_private\.logistics_slack_text\([\s\S]*?\nend \$\$;\n/)[0];
+ assert.equal(fn(mig),fn(slack));
+ assert.match(fn(mig),/when 'domestic_b2c' then '국내 B2C'/);
+ assert.match(read('logistics.sql'),/type_code in \('b2b','domestic_b2c',/);
+});
