@@ -65,16 +65,21 @@ function orderRow(inv, lines) {
 }
 
 // ── 순수 계산 (시험 대상) ──
-function shapeSales(invoices, items, customers, p) {
-  const s = DashboardModel.summarizeSupply(invoices, items, p, customers);
+const REGION_LABEL = { kr: '국내 B2B', global: '해외 B2B' };
+// region: 'kr'(거래처 마스터 국가가 South Korea) · 'global'(그 밖) · 없음(둘 다). 화면 '영업 전체'와 같은 구분.
+function shapeSales(invoices, items, customers, p, region) {
+  const s = DashboardModel.summarizeSupply(DashboardModel.invoicesInRegion(invoices, customers, region), items, p, customers);
+  const reg = r => won(DashboardModel.summarizeSupply(DashboardModel.invoicesInRegion(invoices, customers, r), items, p, customers).recordedRevenue);
   const top = Object.entries(s.byCustomer).map(([k, v]) => ({ 거래처: k, 매출_원: won(v) })).sort((a, b) => b.매출_원 - a.매출_원);
   return {
-    기간: { start: p.start, end: p.end }, 거래처: p.customer || '전체',
+    기간: { start: p.start, end: p.end }, 거래처: p.customer || '전체', 구분: region ? REGION_LABEL[region] : '국내+해외 B2B',
+    등록금액_원: won(s.recordedRevenue),
+    ...(region ? {} : { 국내_B2B_등록금액_원: reg('kr'), 해외_B2B_등록금액_원: reg('global') }),
     공급가액_집계_원: won(s.revenue), 확인필요_원: won(s.pendingRevenue), 확인필요_건수: s.pendingCount,
-    기록액_합계_원: won(s.recordedRevenue), FOC_원: won(s.foc), Lost_원: won(s.lost),
+    FOC_원: won(s.foc), Lost_원: won(s.lost),
     월별_공급가액_원: Object.fromEntries(Object.entries(s.byMonth).map(([k, v]) => [k, won(v)])),
     거래처별: top, 제외: { 취소: s.cancelledCount, 가발주: s.provisionalCount, 가발주_금액_원: won(s.provisionalRevenue), 발주일_없음: s.missingDates },
-    기준: '해외 B2B. Paid 품목만 매출, 취소·가발주 제외. 과세·세금 메모 건은 확인필요로 분리(대시보드 상단 카드와 같은 계산).',
+    기준: '등록금액 = 공급가액 집계 + 확인필요(화면 영업 전체 카드와 같음). Paid 품목만, 취소·가발주 제외. 과세·세금 메모 건은 확인필요로 분리. 국내·해외는 거래처 마스터 국가로 나눔.',
   };
 }
 
@@ -99,7 +104,7 @@ const schema = (properties, required = []) => ({ type: 'object', properties, req
 const TOOLS = [
   {
     name: 'find_orders',
-    description: '해외 B2B 주문(인보이스)을 거래처·발주일 기간·상태로 찾는다. 유상(Paid) 금액은 화면과 같은 계산.',
+    description: 'B2B 주문(인보이스, 국내·해외)을 거래처·발주일 기간·상태로 찾는다. 유상(Paid) 금액은 화면과 같은 계산.',
     inputSchema: schema({ customer: str('거래처 이름 일부'), start: date('발주일 시작'), end: date('발주일 끝'),
       status: str('주문 상태', { enum: ['Ordered', 'Paid', 'Closed', 'Cancelled', 'Provisional'] }), limit: limitProp }),
     async run(db, a) {
@@ -132,14 +137,15 @@ const TOOLS = [
   },
   {
     name: 'sales_summary',
-    description: '해외 B2B 매출 합계(대시보드 상단 카드와 같은 계산). 기간 기본값은 올해 1월 1일부터 오늘까지.',
-    inputSchema: schema({ start: date('발주일 시작'), end: date('발주일 끝'), customer: str('거래처 이름(정확히)') }),
+    description: 'B2B 매출 합계(국내·해외 구분, 대시보드 영업 전체 카드와 같은 계산). 기간 기본값은 올해 1월 1일부터 오늘까지.',
+    inputSchema: schema({ start: date('발주일 시작'), end: date('발주일 끝'), customer: str('거래처 이름(정확히)'),
+      region: str('kr=국내 B2B, global=해외 B2B. 비우면 둘 다', { enum: ['kr', 'global'] }) }),
     async run(db, a, ctx) {
       const p = period(a, ctx.today);
       const [invoices, items, customers] = await Promise.all([
         fetchAll(() => db.from('invoices').select('*').order('id')), fetchAll(() => db.from('invoice_items').select('*').order('id')),
         must(db.from('customers').select('*'))]);
-      return { ...shapeSales(invoices, items, customers, { ...p, customer: a.customer || '' }), 링크: SITE + 'index.html' };
+      return { ...shapeSales(invoices, items, customers, { ...p, customer: a.customer || '' }, a.region), 링크: SITE + 'index.html' };
     },
   },
   {
