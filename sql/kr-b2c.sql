@@ -175,6 +175,10 @@ insert into erp.kr_b2c_sellers(seller_code,seller_name,brand_text,type_code,note
  ('EXT_SEONGSU_POPUP','성수팝업(매출 현황 보완)','엔트로피','A','2025-09-28~10-14 성수 팝업 판매. 이지어드민 10286에는 재고 출고(0원)만 있어 2025 매출 현황 마스터 국내_일일매출 일별 합계(부가세 포함)로 채움. 사용자 지정 2026-12-08'),
  ('EXT_GROUPBUY','공동구매(매출 현황 보완)','엔트로피','B','이지어드민 공동구매(10096)에 0원으로 들어갔거나 빠진 2025-05·09 공구 판매. 2025 매출 현황 마스터 국내_일일매출 공동구매2(부가세 포함)와의 차액으로 채움. 사용자 지정 2026-12-08')
 on conflict (seller_code) do nothing;
+-- 2026-11-27경부터 자사몰(카페24) 주문이 이지어드민을 거치지 않고 파스토로 간다. 카페24 자동 수집 자료로 채운다(sql/kr-b2c-raw-fill.sql). 2026-12-15 사용자 승인.
+insert into erp.kr_b2c_sellers(seller_code,seller_name,brand_text,type_code,note_text) values
+ ('EXT_CAFE_ENTROPY','자사몰_엔트로피(카페24 보완)','엔트로피','A','이지어드민에 없는 엔트로피 자사몰 주문. 카페24 자동 수집 품목의 (상품가+옵션가)×수량(할인 전). 사용자 승인 2026-12-15')
+on conflict (seller_code) do nothing;
 update erp.kr_b2c_sellers set brand_text='엔트로피',type_code='N',note_text='2025-09 팝업용 재고 출고(0원)만 있음. 판매는 EXT_SEONGSU_POPUP. 사용자 지정 2026-12-08' where seller_code='10286' and type_code is null;
 
 -- 스마트스토어(엔트로피) 상품주문 중 이지어드민에 없는 것을 채우는 네이버 건별 정산 행(상품주문번호 하나에 한 행).
@@ -393,6 +397,8 @@ begin
   select e.seller_code,e.ordered_on,e.order_id,e.sale_amount,e.refund_amount,e.quantity,e.product_code,e.product_name,e.canceled
   from erp.kr_b2c_ext_lines e where e.ordered_on between p_start and p_end
    and not exists(select 1 from erp.kr_b2c_order_lines x where x.order_detail_number=e.line_id)
+   -- 자사몰(카페24 보완)은 이지어드민 상세번호 형식이 달라 주문번호로 거른다.
+   and not (e.seller_code='EXT_CAFE_ENTROPY' and exists(select 1 from erp.kr_b2c_order_lines x where x.order_number=e.order_id))
  ), orders as (
   select seller_code,ordered_on,order_number,
    coalesce(sum(sale_amount) filter(where not canceled),0) rev,
