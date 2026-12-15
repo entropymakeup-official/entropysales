@@ -7,6 +7,7 @@ const KrB2c = require('../kr-b2c-model.js');
 const UsB2c = require('../us-b2c-model.js');
 const Logistics = require('../logistics-model.js');
 const Support = require('../support-model.js');
+const Overview = require('../sales-overview-model.js');
 const { SITE } = require('./config.cjs');
 
 const DEFAULT_LIMIT = 50;
@@ -57,6 +58,16 @@ async function itemsFor(db, ids) {
   for (let i = 0; i < ids.length; i += 100) out.push(...await must(db.from('invoice_items').select('*').in('invoice_id', ids.slice(i, i + 100))));
   return out;
 }
+
+// B2C 실적 RPC는 1년치를 한 번에 부르면 DB 시간 제한(약 8초)에 걸린다(2026-12-15 국내 B2C).
+// 화면 '영업 전체'와 같이 분기로 나눠 차례로 부르고 합친다.
+async function fetchB2c(db, fn, p) {
+  const parts = [];
+  for (const r of Overview.splitRange(p.start, p.end)) parts.push(await must(db.rpc(fn, r)));
+  return Overview.mergeParts(parts, p.start, p.end);
+}
+// 자료가 조회 끝날짜까지 안 들어온 경우의 안내. 합계는 들어온 날까지의 값이다.
+const coverageNote = (end, last) => last && last < end ? `자료는 ${last}까지 들어와 있다. 그 뒤 날짜는 합계에 없다.` : null;
 
 function paidAmount(lines) { return won(lines.filter(x => x.sales_type === 'Paid').reduce((a, x) => a + InvoiceAmounts.amount(x), 0)); }
 function orderRow(inv, lines) {
@@ -186,25 +197,30 @@ const TOOLS = [
     inputSchema: schema({ start: date('시작일'), end: date('끝일'), seller: str('판매처 코드(지정하면 그 판매처만)') }),
     async run(db, a, ctx) {
       const p = period(a, ctx.today);
-      const data = await must(db.rpc('get_kr_b2c_sales', { p_start: p.start, p_end: p.end }));
+      const data = await fetchB2c(db, 'get_kr_b2c_sales', p);
       const s = KrB2c.summarize(data, a.seller ? 'SELLER:' + a.seller : 'ALL', 'month');
       return { 기간: p, 합계_원: won(s.total?.rev), 주문수: s.total?.orders,
         판매처별: (s.included || []).map(r => ({ 코드: r.code, 판매처: r.name, 유형: r.typeLabel, 매출_원: won(r.metrics.rev), 주문수: r.metrics.orders, 비중_퍼센트: r.sharePct })),
         합계에서_뺀_판매처: (s.excluded || []).map(r => ({ 판매처: r.name, 이유: r.reason, 매출_원: won(r.metrics.rev) })),
         월별_원: (s.monthly || []).map(m => ({ 월: m.key, 매출_원: won(m.total) })),
-        기간전체적재: !!s.covered, 마지막반영: data?.loaded_at || null, 기준: '이지어드민 주문 상품행 기준 관리 실적', 링크: SITE + 'index.html' };
+        기간전체적재: !!s.covered, 자료끝: s.coverageEnd, 주의: s.covered ? null : coverageNote(p.end, s.coverageEnd), 마지막반영: data?.loaded_at || null, 기준: '이지어드민 주문 상품행 기준 관리 실적', 링크: SITE + 'index.html' };
     },
   },
   {
     name: 'us_b2c_sales',
-    description: '미국 B2C(아마존 등) 채널별 매출(USD). 자료가 없는 기간의 채널은 합계에서 빠진다. 기간 기본값은 올해 1월 1일부터 오늘까지.',
+    description: '미국 B2C(아마존 등) 채널별 매출(USD). 합계는 채널별로 들어온 자료를 모두 더한 값(영업 전체 화면과 같음). 기간 기본값은 올해 1월 1일부터 오늘까지.',
     inputSchema: schema({ start: date('시작일'), end: date('끝일'), channel: str('채널 코드', { enum: UsB2c.CHANNELS }) }),
     async run(db, a, ctx) {
       const p = period(a, ctx.today);
-      const data = await must(db.rpc('get_us_b2c_sales', { p_start: p.start, p_end: p.end }));
+      const data = await fetchB2c(db, 'get_us_b2c_sales', p);
       const s = UsB2c.summarize(data, a.channel || 'ALL', 'month');
-      return { 기간: p, 합계: UsB2c.usd(s.total.revCents), 주문수: s.total.orders,
-        채널별: s.cards.map(c => ({ 채널: c.label, 매출: UsB2c.usd(c.metrics.revCents), 주문수: c.metrics.orders, 자료있음: c.covered, 자료기간: [c.coverageStart, c.coverageEnd] })),
+      // 화면 계산은 기간 끝까지 자료가 없는 채널을 합계에서 뺀다. 마지막 하루이틀이 비는 일이 잦아
+      // 합계가 $0이 되므로, 들어온 자료를 모두 더하고 채널별 자료 끝날짜를 함께 준다.
+      const cards = s.cards;
+      const sum = k => cards.reduce((t, c) => t + (c.metrics[k] || 0), 0);
+      const notes = cards.filter(c => !c.covered).map(c => `${c.label}: ${coverageNote(p.end, c.coverageEnd) || '조회 기간 일부 자료 없음'}`);
+      return { 기간: p, 합계: UsB2c.usd(sum('revCents')), 주문수: sum('orders'), 주의: notes.length ? notes : null,
+        채널별: cards.map(c => ({ 채널: c.label, 매출: UsB2c.usd(c.metrics.revCents), 주문수: c.metrics.orders, 기간전체자료: c.covered, 자료끝: c.coverageEnd })),
         월별: s.monthly.map(m => ({ 월: m.key, 매출: UsB2c.usd(m.totalCents) })), 링크: SITE + 'index.html' };
     },
   },

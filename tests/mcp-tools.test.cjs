@@ -64,7 +64,8 @@ test('서버 코드는 쓰기 호출을 하지 않고 정해진 조회 함수만
   assert.doesNotMatch(src, /\.(from|schema)\([^)]*\)[\s\S]{0,200}?\.(insert|update|upsert|delete)\s*\(/);
   assert.doesNotMatch(src, /\.(insert|update|upsert)\s*\(/);
   assert.doesNotMatch(src, /SERVICE_ROLE|process\.env\.[A-Z_]*KEY/);
-  const rpcs = [...src.matchAll(/\.rpc\('([a-z0-9_]+)'/g)].map(m => m[1]).sort();
+  const rpcs = [...src.matchAll(/(?:\.rpc\(|fetchB2c\(db, )'([a-z0-9_]+)'/g)].map(m => m[1]).sort();
+  assert.doesNotMatch(src, /\.rpc\((?!'|fn,)/);
   assert.deepEqual([...new Set(rpcs)], ['get_kr_b2c_sales', 'get_us_b2c_sales', 'list_change_requests']);
 });
 
@@ -169,4 +170,28 @@ test('기간 형식이 틀리면 거절한다', () => {
 test('없는 도구 이름은 거절하고, 서버는 만들어진다', async () => {
   await assert.rejects(runTool(fakeDb({}), 'delete_order', {}), /없는 도구/);
   assert.ok(createServer(fakeDb({})));
+});
+
+test('B2C는 1년 기간을 분기로 나눠 부르고 합친다', async () => {
+  const day = (d, ch) => ({ d, ch, rev: 10, orders: 1 });
+  const db = fakeDb({}, {
+    get_kr_b2c_sales: a => ({ range: { start: a.p_start, end: a.p_end }, sellers: [], daily: [], products: [], coverage: [{ start: '2026-01-01', end: '2026-12-14' }] }),
+    get_us_b2c_sales: a => ({ range: { start: a.p_start, end: a.p_end }, daily: [], products: [], coverage: [] }),
+  });
+  const kr = await runTool(db, 'kr_b2c_sales', { start: '2026-01-01', end: '2026-12-15' }, NOW);
+  const calls = db.calls.filter(c => c[0] === 'rpc').map(c => c[2]);
+  assert.deepEqual(calls.map(c => c.p_start + '~' + c.p_end), ['2026-01-01~2026-03-31', '2026-04-01~2026-06-30', '2026-07-01~2026-09-30', '2026-10-01~2026-12-15']);
+  assert.equal(kr.자료끝, '2026-12-14');
+  assert.match(kr.주의, /2026-12-14까지/);
+});
+
+test('미국 B2C 합계는 마지막 며칠 자료가 비어도 들어온 자료를 더한다', async () => {
+  const db = fakeDb({}, { get_us_b2c_sales: a => ({ range: { start: a.p_start, end: a.p_end },
+    daily: [{ d: '2026-11-02', ch: 'AMAZON', rev: 100, orders: 2 }, { d: '2026-11-03', ch: 'SHOPIFY', rev: 50.5, orders: 1 }],
+    products: [], coverage: [{ channel: 'AMAZON', start: '2026-01-01', end: '2026-11-28' }, { channel: 'SHOPIFY', start: '2026-01-01', end: '2026-11-30' }] }) });
+  const us = await runTool(db, 'us_b2c_sales', { start: '2026-11-01', end: '2026-11-30' }, NOW);
+  assert.equal(us.합계, '$150.50');
+  assert.equal(us.주문수, 3);
+  assert.equal(us.주의.length, 2); // 아마존(11/28까지)과 자료가 아예 없는 틱톡
+  assert.ok(us.주의.some(n => /Amazon: .*2026-11-28까지/.test(n)));
 });
