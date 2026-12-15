@@ -68,6 +68,17 @@
   `schtasks /Create /F /TN "Entropy KR B2C Sync" /SC DAILY /ST 08:00 /IT /TR "C:\Windows\System32\conhost.exe --headless \"C:\Program Files\nodejs\node.exe\" \"<저장소 폴더>\tools\kr-b2c-sync.cjs\""`
   놓친 실행 보충: 작업 스케줄러 → 속성 → 설정 → '예약된 시작 시간을 놓친 경우 가능한 대로 빨리 작업 시작' 체크.
 
+## 결산 매출용 세금계산서 (2026-12-15)
+설계: `docs/superpowers/specs/2026-12-15-kr-b2c-close-revenue-design.md`.
+- 시코르(`EXT_SICOR`, 신세계 각 점·법인 역발행)·다이소(`EXT_DAISO`)·카카오 선물하기(`EXT_KAKAO_GIFT`, 에스엘라이프)·무신사 오프라인(10383)·D 유형 사입처의 결산 매출은 매출 세금계산서 금액(작성월)이다. 표 `erp.kr_b2c_close_invoices`(`sql/kr-b2c-close-invoices.sql`).
+- 월초 마감 때 Claude가 Clobe 커넥터로 그 달 매출 세금계산서를 조회해 `%USERPROFILE%\.entropy-kr-b2c-sync\clobe\sales-YYYY-MM.json`에 저장하고 넣는다(Clobe는 로그인 하루 뒤 만료).
+  ```
+  node tools/kr-b2c-invoice-import.cjs <sales-YYYY-MM.json> --dry-run
+  ```
+- 거래처 연결표(사업자번호 → 판매처 코드)는 레포 밖 `%USERPROFILE%\.entropy-kr-b2c-sync\invoice-partners.json`. 연결표에 없는 계산서(해외·B2B 거래처 등)는 넣지 않고 이름별 건수만 보여 준다. 새 국내 B2C 거래처가 나오면 연결표에 한 줄 추가한다. 사업자번호·대표자 이름은 DB에 넣지 않는다.
+- 같은 승인번호를 다시 넣으면 그 행을 고친다. 수정 세금계산서는 `record_kind='correction'`으로 작성월에 더한다.
+- 2026-12-15 결정: 면세점(신세계·롯데)·미미라인_명동은 판매처 분류 X(국내 B2C 제외, B2B에서 관리).
+
 ## 아직 안 되는 것
 - 이지어드민 자동 수집은 로그인이 유지될 때만 된다(풀리면 DM, 사람이 로그인).
 - 적재된 자료: 발주일 2025-04-01~2026-11-30. 4월 파일의 첫 주문은 2025-04-23이다(그 전 주문은 이지어드민에 없음).
