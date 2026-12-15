@@ -1040,4 +1040,6 @@ test('mountTab: 유형을 국내 B2C로 고르면 매출 구분이 국내 B2C로
  t.d.els.content.onchange({target:{name:'type_code',value:'sample',dataset:{}}}); // 다른 유형은 건드리지 않는다
  assert.equal(sel.value,'none');
  assert.ok(t.d.els['lg-form'].innerHTML.includes('<option value="domestic_b2c">국내 B2C</option>'));
+ assert.ok(t.d.els['lg-form'].innerHTML.includes('국내 B2C는 소비자 판매 출고, 교환·재발송은 CS·교체')); // 유형 고르는 기준 안내
 });
+

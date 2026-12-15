@@ -354,7 +354,7 @@ function renderForm(d,ctx){
  const fg=(name,label,input,wide)=>`<div class="fg${wide?' lg-wide':''}"><label for="lg-f-${name}">${label}</label>${input}</div>`;
  const id=n=>`id="lg-f-${n}" name="${n}"`;
  return `<form class="lg-form" data-form="${edit?'edit':'create'}" novalidate><header class="lg-dh"><h2>${edit?'요약 수정':'새 물류 요청'}</h2><button type="button" class="btn" data-act="close-form">닫기</button></header>`
- +`<div class="lg-form-grid">${fg('type_code','유형',`<select ${id('type_code')}>${opt({'':'선택',...M.TYPES},d.type_code||'')}</select>`)}`
+ +`<div class="lg-form-grid">${fg('type_code','유형 <small>국내 B2C는 소비자 판매 출고, 교환·재발송은 CS·교체</small>',`<select ${id('type_code')}>${opt({'':'선택',...M.TYPES},d.type_code||'')}</select>`)}`
   +fg('team_code','요청팀',`<select ${id('team_code')}>${opt({'':'선택',...M.TEAMS},d.team_code||'')}</select>`)
  +fg('sales_channel_code','매출 구분 <small>샘플·시딩·CS·회송은 매출 아님 · 국내 B2C 무상 건도 매출 아님</small>',`<select ${id('sales_channel_code')}>${opt({'':'선택',...M.CHANNELS},d.sales_channel_code||'')}</select>`)
  +fg('title_text','제목',`<input ${id('title_text')} maxlength="${M.LIMITS.title}" value="${esc(d.title_text)}" placeholder="예: 비주그룹 11월 2차 출고">`,true)
