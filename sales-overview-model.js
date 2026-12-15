@@ -47,6 +47,25 @@ function b2bByMonth(invoices,items,customers,region,year){
   for(const r of s.rows){const m=String(r.invoice.order_date||'').slice(0,7);byMonth[m]=(byMonth[m]||0)+r.recordedRevenue;total+=r.recordedRevenue;}
   return {total,byMonth};
 }
+// 실적 B2C 자료는 1년치를 한 번에 부르면 DB 시간 제한(약 8초)을 넘길 수 있다(2026-12-15 국내 B2C 6~9초, 첫 화면에서 실패).
+// 분기 단위로 나눠 부르고 합친다. coverage·sellers는 기간과 상관없는 전체 목록이라 첫 조각 것을 쓴다.
+function splitRange(start,end){
+  const out=[];let s=start;
+  while(s<=end){
+    const y=+s.slice(0,4),q=Math.floor((+s.slice(5,7)-1)/3);
+    const qEnd=iso(Date.UTC(y,q*3+3,0));
+    const e=qEnd<end?qEnd:end;
+    out.push({p_start:s,p_end:e});s=addDays(e,1);
+  }
+  return out;
+}
+function mergeParts(parts,start,end){
+  const first=parts[0]||{};
+  const merged={...first,range:{start,end},daily:[],products:[]};
+  for(const p of parts){merged.daily.push(...(p.daily||[]));merged.products.push(...(p.products||[]));
+    if(p.loaded_at&&(!merged.loaded_at||p.loaded_at>merged.loaded_at))merged.loaded_at=p.loaded_at;}
+  return merged;
+}
 function performance({invoices,items,customers,year,today,krData,usData}){
   const months=monthsOf(year);
   const krB2b=b2bByMonth(invoices,items,customers,'kr',year);
@@ -165,5 +184,5 @@ function checks({invoices,items,customers,today,shipMissingEvidence,b2c,consign,
   }
   return out;
 }
-return {monthCoverage,performance,checks,US_CHANNELS,STALE_DAYS,DOC_DAYS};
+return {monthCoverage,splitRange,mergeParts,performance,checks,US_CHANNELS,STALE_DAYS,DOC_DAYS};
 });

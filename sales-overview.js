@@ -69,7 +69,10 @@ function yearRange(y){const end=y+'-12-31'<today()?y+'-12-31':today();return {p_
 async function loadPerf(kind,y){
   const my=epoch,slot=perf[y]||(perf[y]={});
   slot[kind]={loading:true};paint();
-  try{const data=await rpc(kind==='kr'?'get_kr_b2c_sales':'get_us_b2c_sales',yearRange(y));if(my!==epoch)return;slot[kind]={data};}
+  // 분기씩 차례로 부른다(한 번에 1년치를 부르면 DB 시간 제한에 걸린다).
+  try{const r=yearRange(y),parts=[];
+    for(const part of M.splitRange(r.p_start,r.p_end)){parts.push(await rpc(kind==='kr'?'get_kr_b2c_sales':'get_us_b2c_sales',part));if(my!==epoch)return;}
+    slot[kind]={data:M.mergeParts(parts,r.p_start,r.p_end)};}
   catch(e){if(my!==epoch)return;slot[kind]={error:(kind==='kr'?'국내 B2C':'해외 B2C')+' 자료를 불러오지 못했어요.'};}
   paint();
 }
