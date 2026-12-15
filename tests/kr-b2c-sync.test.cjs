@@ -149,6 +149,7 @@ function fakeDb(last=[]){
   if(fn==='kr_b2c_sync_last')return {ok:true,status:200,text:async()=>JSON.stringify(last)};
   if(fn==='kr_b2c_sync_ingest')return {ok:true,status:200,text:async()=>JSON.stringify({new:args.p_rows.length,changed:0,same:0})};
   if(fn==='kr_b2c_sync_report')return {ok:true,status:204,text:async()=>''};
+  if(fn==='kr_b2c_fill_from_raw')return {ok:true,status:200,text:async()=>JSON.stringify({naver:{new:1,changed:0},cafe24:{new:2,changed:0,removed:0}})};
   throw new Error('unexpected '+url);};
  return {calls,fetch};
 }
@@ -188,6 +189,18 @@ test('run: 한 출처 실패는 기록하고 나머지는 계속, 묶음은 500�
  assert.match(rep[0][2],/^카페24 재연결 필요\(mall-a\)/);assert.match(rep[1][2],/^품목 1201행 · 새 1201/);
  assert.deepEqual(db.calls.filter(c=>c.fn==='kr_b2c_sync_ingest').map(c=>c.args.p_rows.length),[500,500,201]);
  assert.ok(out.some(l=>l.includes('mall-a') && l.includes('재연결')));
+});
+
+test('run: 수집 뒤 보완 행 채우기를 한 번 부르고, 파스토만 돌면 부르지 않음, 실패는 결과에 남김',async()=>{
+ const now=Date.parse('2026-12-08T08:00:00+09:00');
+ const db=fakeDb();const r=await K.run({dir:tmp(),fetch:db.fetch,nowMs:now,out:()=>{},deps:baseDeps()});
+ assert.equal(r.status,'ok');assert.equal(db.calls.filter(c=>c.fn==='kr_b2c_fill_from_raw').length,1);
+ assert.equal(db.calls.at(-1).fn,'kr_b2c_fill_from_raw','모든 적재가 끝난 뒤');assert.deepEqual(r.fill.cafe24,{new:2,changed:0,removed:0});
+ const db2=fakeDb();await K.run({dir:tmp(),fetch:db2.fetch,nowMs:now,out:()=>{},deps:baseDeps(),sources:['FASSTO']});
+ assert.equal(db2.calls.filter(c=>c.fn==='kr_b2c_fill_from_raw').length,0);
+ const db3=fakeDb();const f3=db3.fetch;
+ const r3=await K.run({dir:tmp(),fetch:async(u,o)=>u.endsWith('/kr_b2c_fill_from_raw')?{ok:false,status:500,text:async()=>'boom'}:f3(u,o),nowMs:now,out:()=>{},deps:baseDeps(),sources:['CAFE24_ITEM']});
+ assert.equal(r3.status,'error');assert.equal(r3.results.at(-1).source,'FILL');
 });
 
 test('run --dry-run: DB에 쓰지 않고 dry-run 폴더에 행 저장(개인정보 없음)',async()=>{
