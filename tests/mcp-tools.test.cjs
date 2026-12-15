@@ -80,13 +80,25 @@ test('sales_summary는 대시보드 화면 계산과 같은 값을 낸다', asyn
   const out = await runTool(fakeDb({ invoices, invoice_items: items, customers }), 'sales_summary', {}, NOW, {});
   assert.equal(out.공급가액_집계_원, won(expected.revenue));
   assert.equal(out.확인필요_원, won(expected.pendingRevenue));
-  assert.equal(out.기록액_합계_원, won(expected.recordedRevenue));
+  assert.equal(out.등록금액_원, won(expected.recordedRevenue));
+  assert.equal(out.등록금액_원, out.공급가액_집계_원 + out.확인필요_원);
+  assert.equal(out.국내_B2B_등록금액_원 + out.해외_B2B_등록금액_원, out.등록금액_원);
   assert.equal(out.제외.취소, 1);
   assert.equal(out.제외.가발주, 1);
   assert.equal(out.공급가액_집계_원, 55004); // A_1 10×1000.4 + C 금액 지정 45,000 (영세, 미입금도 발주 기준 매출)
   assert.equal(out.확인필요_원, 10000); // B_1 과세 → 확인필요
   assert.equal(out.조회시각, '2026-12-15 10:00 KST');
   assert.deepEqual(out.기간, { start: '2026-01-01', end: '2026-12-15' });
+});
+
+test('국내·해외 구분은 거래처 마스터 국가를 따른다', () => {
+  const cs = customers.map(c => c.id === 'c2' ? { ...c, country: 'South Korea' } : c);
+  const all = shapeSales(invoices, items, cs, { start: '2026-01-01', end: '2026-12-31', customer: '' });
+  const kr = shapeSales(invoices, items, cs, { start: '2026-01-01', end: '2026-12-31', customer: '' }, 'kr');
+  assert.equal(all.국내_B2B_등록금액_원, 10000);
+  assert.equal(kr.등록금액_원, 10000);
+  assert.equal(kr.구분, '국내 B2B');
+  assert.equal(kr.국내_B2B_등록금액_원, undefined);
 });
 
 test('shapeSales는 거래처별 합계를 큰 순서로 준다', () => {
