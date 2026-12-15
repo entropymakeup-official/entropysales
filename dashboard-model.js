@@ -103,6 +103,15 @@
     });
     return {...summary,taxRows:[...groups.values()]};
   }
-  const api={summarize,summarizeSupply,summarizeTax,validDate,allTimePeriod,evidence};
+  // 국내/해외 B2B 구분: 거래처 마스터 국가가 South Korea면 국내('kr'), 그 밖(마스터에 없는 거래처 포함)은 해외('global').
+  function customerRegion(customers,name){
+    const c=(customers||[]).find(x=>x.name===name);
+    return c&&String(c.country||'').trim()==='South Korea'?'kr':'global';
+  }
+  function invoicesInRegion(invoices,customers,region){
+    if(!region)return invoices;
+    return invoices.filter(v=>customerRegion(customers,v.customer)===region);
+  }
+  const api={summarize,summarizeSupply,summarizeTax,validDate,allTimePeriod,evidence,customerRegion,invoicesInRegion};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.DashboardModel=api;
 })(typeof globalThis!=='undefined'?globalThis:this);
