@@ -69,6 +69,17 @@ async function fetchB2c(db, fn, p) {
 // 자료가 조회 끝날짜까지 안 들어온 경우의 안내. 합계는 들어온 날까지의 값이다.
 const coverageNote = (end, last) => last && last < end ? `자료는 ${last}까지 들어와 있다. 그 뒤 날짜는 합계에 없다.` : null;
 
+// 미국 B2C 월별: 화면 계산(s.monthly)은 끝날짜까지 자료가 없는 채널을 빼서 모든 달이 $0이 됐다.
+// 영업 전체 화면처럼 들어온 일별 자료를 채널 구분 없이 월로 더한다.
+function usMonthly(data, channel) {
+  const by = {};
+  for (const r of data.daily || []) {
+    if (channel && r.ch !== channel) continue;
+    const m = String(r.d).slice(0, 7); by[m] = (by[m] || 0) + Math.round(Number(r.rev || 0) * 100);
+  }
+  return Object.keys(by).sort().map(k => [k, by[k]]);
+}
+
 function paidAmount(lines) { return won(lines.filter(x => x.sales_type === 'Paid').reduce((a, x) => a + InvoiceAmounts.amount(x), 0)); }
 function orderRow(inv, lines) {
   return { 인보이스: inv.no, 거래처: inv.customer, 담당: inv.mgr, 발주일: inv.order_date, 상태: inv.status, 출고: inv.ship_status,
@@ -81,14 +92,21 @@ const REGION_LABEL = { kr: '국내 B2B', global: '해외 B2B' };
 function shapeSales(invoices, items, customers, p, region) {
   const s = DashboardModel.summarizeSupply(DashboardModel.invoicesInRegion(invoices, customers, region), items, p, customers);
   const reg = r => won(DashboardModel.summarizeSupply(DashboardModel.invoicesInRegion(invoices, customers, r), items, p, customers).recordedRevenue);
-  const top = Object.entries(s.byCustomer).map(([k, v]) => ({ 거래처: k, 매출_원: won(v) })).sort((a, b) => b.매출_원 - a.매출_원);
+  // 월별·거래처별은 등록금액(공급가액 + 확인필요) 기준. byMonth·byCustomer는 확인필요를 빼서
+  // 국내 B2B(전부 과세 → 확인필요)가 0으로 보였다(2026-12-16).
+  const byMonth = {}, byCustomer = {};
+  for (const r of s.rows) {
+    const m = String(r.invoice.order_date || '').slice(0, 7), c = r.invoice.customer || '미지정';
+    byMonth[m] = (byMonth[m] || 0) + r.recordedRevenue; byCustomer[c] = (byCustomer[c] || 0) + r.recordedRevenue;
+  }
+  const top = Object.entries(byCustomer).map(([k, v]) => ({ 거래처: k, 등록금액_원: won(v) })).sort((a, b) => b.등록금액_원 - a.등록금액_원);
   return {
     기간: { start: p.start, end: p.end }, 거래처: p.customer || '전체', 구분: region ? REGION_LABEL[region] : '국내+해외 B2B',
     등록금액_원: won(s.recordedRevenue),
     ...(region ? {} : { 국내_B2B_등록금액_원: reg('kr'), 해외_B2B_등록금액_원: reg('global') }),
     공급가액_집계_원: won(s.revenue), 확인필요_원: won(s.pendingRevenue), 확인필요_건수: s.pendingCount,
     FOC_원: won(s.foc), Lost_원: won(s.lost),
-    월별_공급가액_원: Object.fromEntries(Object.entries(s.byMonth).map(([k, v]) => [k, won(v)])),
+    월별_등록금액_원: Object.fromEntries(Object.keys(byMonth).sort().map(k => [k, won(byMonth[k])])),
     거래처별: top, 제외: { 취소: s.cancelledCount, 가발주: s.provisionalCount, 가발주_금액_원: won(s.provisionalRevenue), 발주일_없음: s.missingDates },
     기준: '등록금액 = 공급가액 집계 + 확인필요(화면 영업 전체 카드와 같음). Paid 품목만, 취소·가발주 제외. 과세·세금 메모 건은 확인필요로 분리. 국내·해외는 거래처 마스터 국가로 나눔.',
   };
@@ -221,7 +239,7 @@ const TOOLS = [
       const notes = cards.filter(c => !c.covered).map(c => `${c.label}: ${coverageNote(p.end, c.coverageEnd) || '조회 기간 일부 자료 없음'}`);
       return { 기간: p, 합계: UsB2c.usd(sum('revCents')), 주문수: sum('orders'), 주의: notes.length ? notes : null,
         채널별: cards.map(c => ({ 채널: c.label, 매출: UsB2c.usd(c.metrics.revCents), 주문수: c.metrics.orders, 기간전체자료: c.covered, 자료끝: c.coverageEnd })),
-        월별: s.monthly.map(m => ({ 월: m.key, 매출: UsB2c.usd(m.totalCents) })), 링크: SITE + 'index.html' };
+        월별: usMonthly(data, a.channel).map(([k, c]) => ({ 월: k, 매출: UsB2c.usd(c) })), 링크: SITE + 'index.html' };
     },
   },
   {

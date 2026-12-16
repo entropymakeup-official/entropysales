@@ -92,14 +92,18 @@ test('sales_summary는 대시보드 화면 계산과 같은 값을 낸다', asyn
   assert.deepEqual(out.기간, { start: '2026-01-01', end: '2026-12-15' });
 });
 
+const kr_months = r => r.월별_등록금액_원;
+
 test('국내·해외 구분은 거래처 마스터 국가를 따른다', () => {
   const cs = customers.map(c => c.id === 'c2' ? { ...c, country: 'South Korea' } : c);
   const all = shapeSales(invoices, items, cs, { start: '2026-01-01', end: '2026-12-31', customer: '' });
   const kr = shapeSales(invoices, items, cs, { start: '2026-01-01', end: '2026-12-31', customer: '' }, 'kr');
   assert.equal(all.국내_B2B_등록금액_원, 10000);
+  assert.deepEqual(kr_months(kr), { '2026-04': 10000 }); // 과세(확인필요)여도 월별에 나온다
   assert.equal(kr.등록금액_원, 10000);
   assert.equal(kr.구분, '국내 B2B');
   assert.equal(kr.국내_B2B_등록금액_원, undefined);
+  assert.deepEqual(kr.거래처별, [{ 거래처: '가상거래처B', 등록금액_원: 10000 }]);
 });
 
 test('shapeSales는 거래처별 합계를 큰 순서로 준다', () => {
@@ -191,6 +195,7 @@ test('미국 B2C 합계는 마지막 며칠 자료가 비어도 들어온 자료
     products: [], coverage: [{ channel: 'AMAZON', start: '2026-01-01', end: '2026-11-28' }, { channel: 'SHOPIFY', start: '2026-01-01', end: '2026-11-30' }] }) });
   const us = await runTool(db, 'us_b2c_sales', { start: '2026-11-01', end: '2026-11-30' }, NOW);
   assert.equal(us.합계, '$150.50');
+  assert.deepEqual(us.월별, [{ 월: '2026-11', 매출: '$150.50' }]);
   assert.equal(us.주문수, 3);
   assert.equal(us.주의.length, 2); // 아마존(11/28까지)과 자료가 아예 없는 틱톡
   assert.ok(us.주의.some(n => /Amazon: .*2026-11-28까지/.test(n)));
