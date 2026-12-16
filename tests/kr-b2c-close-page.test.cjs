@@ -36,8 +36,8 @@ test('결산 모델: 근거 설명',()=>{
  assert.match(e,/배송비: .*0원/);assert.match(e,/반품: .*0원/);
  assert.match(M.evidence(sicor,true).join('\n'),/세금계산서 합계/);
  assert.match(M.evidence(oy,true).join('\n'),/세금계산서가 아직 없어요/);
- assert.match(M.evidence(ss,false).join('\n'),/지난 기간 보충 전/);
- assert.doesNotMatch(M.evidence(sicor,false).join('\n'),/지난 기간 보충 전/,'계산서 채널은 해당 없음');
+ assert.match(M.evidence(ss,false).join('\n'),/API 자료\(네이버 정산·카페24\)가 없는/);
+ assert.doesNotMatch(M.evidence(sicor,false).join('\n'),/API 자료\(네이버 정산·카페24\)가 없는/,'계산서 채널은 해당 없음');
 });
 
 test('결산 엑셀: 채널 줄·소계·합계·제외·기준 시트, 금액은 숫자',()=>{
@@ -61,7 +61,7 @@ test('결산 화면: 표·배지·제외·근거 펼침, 이스케이프',()=>{
  assert.doesNotMatch(out.html,/판매처 코드 10051/,'안 펼친 줄은 근거가 없다');
  assert.match(out.html,/&lt;b&gt;위험&lt;\/b&gt;/);assert.doesNotMatch(out.html,/<b>위험<\/b>/);
  assert.match(out.html,/월별 추이 불러오기/);
- assert.match(Page.render({...DATA,api_on:false}).html,/지난 기간 보충 전/);
+ assert.match(Page.render({...DATA,api_on:false}).html,/API 자료\(네이버 정산·카페24\)가 없는/);
 });
 
 function fakeDoc(){

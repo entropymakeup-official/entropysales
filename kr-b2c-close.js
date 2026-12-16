@@ -46,7 +46,7 @@ function renderClose(s){
 }
 function render(data,{open=new Set(),trend=[],trendStatus=''}={}){
  const s=M.summarize(data);
- const note=`<p style="font-size:10px;color:var(--text3);margin:0 0 10px"><b>출고월 기준 결산 매출</b>이에요(관리 실적과 다름). 위탁·판매대행·공구는 소비자 구매가 총액, 역발행·직매입은 세금계산서 금액이에요. 회사 부담 쿠폰·적립금은 빼고 고객 배송비는 넣어요. 임시(정산 전·출고일 없음)도 합계에 넣고, 자료 없음은 0원이에요.${s.apiOn?'':' 이 달은 지난 기간 보충 전이라 스마트스토어·자사몰도 이지어드민 금액이에요.'}</p>`;
+ const note=`<p style="font-size:10px;color:var(--text3);margin:0 0 10px"><b>출고월 기준 결산 매출</b>이에요(관리 실적과 다름). 위탁·판매대행·공구는 소비자 구매가 총액, 역발행·직매입은 세금계산서 금액이에요. 회사 부담 쿠폰·적립금은 빼고 고객 배송비는 넣어요. 임시(정산 전·출고일 없음)도 합계에 넣고, 자료 없음은 0원이에요.${s.apiOn?'':' 이 달은 API 자료(네이버 정산·카페24)가 없는 기간이 있어 스마트스토어·자사몰 일부가 이지어드민 금액이에요.'}</p>`;
  return {html:note+renderClose(s)+renderCards(s)+renderTable(s,open)+renderExcluded(s)+renderTrend(trend,trendStatus),summary:s};
 }
 

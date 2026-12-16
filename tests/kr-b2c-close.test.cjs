@@ -79,12 +79,17 @@ test('get_kr_b2c_close: 채널별 결산 금액·상태·제외 표',async()=>{
   assert.deepEqual(pick('10184','total','status','lines'),[0,'자료 없음',1],'계산서 채널인데 계산서가 없으면 자료 없음');
   assert.equal(by['10052'].supply,Math.round(17000/1.1));
   assert.deepEqual(r.excluded.map(x=>[x.code,x.amount,x.lines]),[['10093',1000,1]]);
-  // 10월: API 이전 달은 이지어드민 금액, 배송비 자료 없음
+  // 10월: 지난 기간 보충으로 카페24·네이버 정산은 2025-04부터 쓴다. 네이버 반품 완료일은 2026-11부터라 그 전은 이지어드민 '배송후 취소'(임시).
   const o=(await d.query("select public.get_kr_b2c_close('2026-10') r")).rows[0].r;
   const ob=Object.fromEntries(o.rows.map(x=>[x.channel,x]));
-  assert.equal(o.api_on,false);
+  assert.deepEqual([o.api_on,o.cafe_on,o.settle_on,o.ret_on],[true,true,true,false]);
   assert.deepEqual([ob['10052'].product,ob['10052'].status],[8000,'확정']);
-  assert.equal(ob['10051'],undefined);
+  assert.deepEqual([ob['10051'].total,ob['10051'].st_shipping,ob['10051'].st_returns],[0,'확정','자료 없음'],'반품 완료일 자료 전');
+  assert.deepEqual([ob['10072'].total,ob['10072'].st_shipping],[0,'확정'],'자사몰은 카페24 주문 금액(10월 출고 없음)');
+  // 2025-03: API 자료 전 달은 이지어드민 금액, 배송비 자료 없음
+  const p=(await d.query("select public.get_kr_b2c_close('2025-03') r")).rows[0].r;
+  assert.deepEqual([p.api_on,p.cafe_on,p.settle_on],[false,false,false]);
+  assert.equal(p.rows.find(x=>x.channel==='10051'),undefined);
   await assert.rejects(()=>d.query("select public.get_kr_b2c_close('2026-13')"),/INVALID_MONTH/);
   await asUser(d,'someone@example.com');
   await assert.rejects(()=>d.query("select public.get_kr_b2c_close('2026-11')"),/Unauthorized/);
