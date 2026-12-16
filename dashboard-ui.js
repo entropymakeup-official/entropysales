@@ -1,4 +1,13 @@
 let _dashPeriod=null, _dashSnapshot=null;
+// B2B 대시보드의 국내/해외 범위. null이면 전체 B2B 주문(연간 목표 카드 포함). 'kr'·'global'이면 그쪽 거래처 주문만 집계하고,
+// 해외에서는 국내 업무인 세금계산서·면세점 정산 카드를 뺀다. 기준은 DashboardModel.customerRegion.
+let _dashRegion=null;
+function dashboardInvoices(){return DashboardModel.invoicesInRegion(_invoices,_customers,_dashRegion);}
+function setDashboardRegion(region){
+  _dashRegion=region||null;
+  // 다른 쪽 거래처를 고른 채 전환하면 빈 화면이 되므로 거래처 선택을 푼다.
+  if(_dashPeriod?.customer&&_dashRegion&&DashboardModel.customerRegion(_customers,_dashPeriod.customer)!==_dashRegion)_dashPeriod={..._dashPeriod,customer:''};
+}
 let _taxLedgerState={status:'idle',rows:[]},_taxLedgerGeneration=0;
 function resetDashboardTaxLedger(){
   _taxLedgerGeneration++;
@@ -69,7 +78,7 @@ function dashboardPeriod(){
 }
 function dashboardControls(summary){
   const period=dashboardPeriod();
-  const customers=[...new Set([..._customers.map(c=>c.name),..._invoices.map(v=>v.customer),period.customer].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ko'));
+  const customers=[...new Set([..._customers.map(c=>c.name),..._invoices.map(v=>v.customer),period.customer].filter(Boolean))].filter(n=>!_dashRegion||n===period.customer||DashboardModel.customerRegion(_customers,n)===_dashRegion).sort((a,b)=>a.localeCompare(b,'ko'));
   const years=[...new Set([today().slice(0,4),period.start.slice(0,4),...dashboardDateRows().map(v=>(v.order_date||'').slice(0,4)).filter(v=>/^\d{4}$/.test(v))])].sort().reverse();
   return `<section class="card dash-filters" aria-label="대시보드 조회 기간">
     <form onsubmit="event.preventDefault();applyDashboardPeriod()">
@@ -92,10 +101,12 @@ function dashboardBasis(summary){
     <details><summary>매출 집계 기준 보기</summary>
       <p>총매출(등록금액)은 조회 기간의 취소 제외 Paid 품목 금액 합계입니다. 승인된 증빙 금액이 있으면 우선 사용하고, 없으면 수량 × 저장 단가로 계산합니다. 세금 기준 확인 필요 금액을 포함하며, 입금액이나 확정 공급가액을 뜻하지 않습니다. 월별현황·세금계산서의 등록금액도 같은 기준입니다. 공급가액 분석은 거래처 마스터의 영세·과세를 기본값으로 사용합니다.</p>
       <p>영세 거래는 세금 관련 예외 비고가 없으면 저장 금액을 공급가액 집계분에 반영합니다. 과세 거래의 단가 기준, 마스터 누락·중복, 세금 관련 비고가 있는 주문은 확인 필요 금액으로 분리합니다. 메모만으로 세금 구분을 변경하거나 1.1로 일괄 나누지 않습니다. 공급가액 집계분은 거래 증빙 검토 완료를 의미하지 않습니다.</p>
+      <p>가발주(확정 전 주문)는 총매출·공급가액·무료 제공·월별현황·세금계산서 집계에 넣지 않고 건수와 금액만 따로 표시합니다. 발주가 확정되어 미입금으로 바뀌면 집계에 들어갑니다.</p>
       <p>무료 제공 평가금액은 FOC·GWP·Sample 품목과 기존 인보이스 FOC 금액의 합계로 매출과 분리하며, 세액 환산을 하지 않습니다.</p>
       <p>카드·그래프·거래처·담당자 집계에 같은 조회 기간과 거래처 조건을 적용합니다. 선택한 거래처 범위에서 발주일 누락·형식 오류 ${summary.missingDates}건은 기간 집계에서 제외됩니다. 담당자별 매출은 과거 거래 당시 기록이며 현재 업무 배분을 뜻하지 않습니다. 금액은 소수 단가로 계산하고 화면에서 원 단위로 반올림합니다.</p>
     </details>
     <p class="dash-basis">공급가액 집계분 + 세금 기준 확인 필요 금액${summary.displayAdjustment?` + 표시 반올림 차이 ${fmt(summary.displayAdjustment)}`:''} = 취소 제외 Paid 기록액 ${fmt(summary.recordedRevenue)} · 취소 제외 ${summary.cancelledCount}건</p>
+    ${summary.provisionalCount?`<p class="dash-basis">가발주 ${summary.provisionalCount}건 · Paid 품목 ${fmt(summary.provisionalRevenue)}은 확정 전이라 위 매출 집계에 넣지 않았습니다.</p>`:''}
     ${summary.pendingCount?`<p class="dash-tax-warning">세금 기준 확인 필요 ${summary.pendingCount}건은 공급가액 카드·그래프·달성률에서 제외된 상태입니다. 전체 매출 확정값이 아닙니다.</p>`:''}
   </div>`;
 }

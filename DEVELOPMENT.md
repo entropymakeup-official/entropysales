@@ -26,7 +26,13 @@ RAW Excel 업로드는 발주일 컬럼과 값을 필수로 검사합니다. 발
 4. 브라우저에서 기간/거래처 필터·집계 근거 연결을 확인합니다.
 5. 검토 후 main에 통합하고 Pages 배포 성공 및 공개 파일 일치를 확인합니다.
 
-배포 파일은 index.html, app.js, style.css, dashboard-model.js, dashboard-ui.js, sheet-sync-status.js, live-inventory.js, inventory-history.js, inventory-monthly.js, drive-documents.js, tax-ledger.js 11개와 변경 내역 요약 change-summary.js(index.html·admin.html 공용), 업무 목록의 team-tasks.js, team-tasks.css, team-tasks-routine.txt입니다. 변경한 파일의 버전 쿼리를 함께 갱신해야 합니다. 업무 목록은 sql/team-tasks.sql·sql/team-tasks-delete.sql·sql/team-tasks-review.sql·sql/team-tasks-triage.sql 설치와 담당자 명단 입력이 먼저 필요하며 TEAM-TASKS.md를 참고합니다. 시트 반영 상태 화면은 sql/invoice-sheet-status.sql의 읽기 전용 RPC 설치가 먼저 필요합니다. 운영 절차와 한계는 SHEET-SYNC-STATUS.md를 참고합니다.
+배포 파일은 index.html, app.js, style.css, dashboard-model.js, dashboard-ui.js, sheet-sync-status.js, live-inventory.js, inventory-history.js, inventory-monthly.js, drive-documents.js, tax-ledger.js 11개와 변경 내역 요약 change-summary.js(index.html·admin.html 공용), 업무 목록의 team-tasks.js, team-tasks.css, team-tasks-routine.txt입니다. 변경한 파일의 버전 쿼리를 함께 갱신해야 합니다. 업무 목록은 sql/team-tasks.sql·sql/team-tasks-delete.sql·sql/team-tasks-review.sql·sql/team-tasks-triage.sql 설치와 담당자 명단 입력이 먼저 필요하며 TEAM-TASKS.md를 참고합니다. 시트 반영 상태 화면은 sql/invoice-sheet-status.sql의 읽기 전용 RPC 설치가 먼저 필요합니다. 운영 절차와 한계는 SHEET-SYNC-STATUS.md를 참고합니다. 물류 요청은 대시보드 탭이며 logistics.js, logistics-model.js, fassto-forms.js, logistics.css를 index.html에서 불러옵니다(파스토 양식 엑셀은 이미 불러오는 SheetJS 0.18.5로 만듭니다). logistics.html은 예전 슬랙 링크를 index.html?logistics=<id>로 넘기는 이동 페이지라 함께 배포합니다. sql/logistics.sql → sql/logistics-storage.sql → sql/logistics-slack.sql → sql/logistics-fassto.sql → sql/logistics-fassto-api.sql 순서로 설치한 뒤 배포합니다. LOGISTICS.md를 참고합니다.
+
+거래명세서의 공급자 정보(상호·주소·대표자·업태·담당자별 연락처·직인 이미지)는 이 공개 저장소에 두지 않습니다(2026-11-26). `app_settings`의 `supplier_profile` 행(JSON, 회사 로그인 사용자만 읽기)에서 읽고, 인보이스 상세의 **공급자 정보** 창에서 변경 요청으로 바꾸며 관리자 승인 후 반영됩니다. 행이 없거나 형식이 틀리면 거래명세서를 만들지 않고 공급자 정보 창을 엽니다. 실제 번호·직인·거래처 계약 조건을 코드·문서·테스트에 다시 넣지 않습니다. `tests/supplier-profile.test.cjs`가 app.js·index.html에 휴대폰번호나 PNG 이미지가 들어가면 실패합니다.
+
+공개 저장소 검사(2026-11-26): `tests/public-repo-guard.test.cjs`가 CI에서 추적 파일 전체를 검사합니다. 보고서(`*_YYYY-MM-DD.md`, `*-report.html`), 계약서·엑셀·PDF·CSV(테스트 fixture 제외)가 추적되거나, 실제 휴대폰번호·사업자번호 형식·회사 밖 이메일·내장 PNG가 들어가면 실패합니다. 테스트에는 `010-0000-0000`, `100-00-0000N`, `@example.test` 같은 가상 값을 씁니다. `.gitignore`도 같은 파일을 무시합니다. 공급률·금액처럼 형식으로 못 잡는 계약 조건은 검토 때 직접 확인합니다.
+
+사이트 게시 범위(2026-11-26): GitHub Pages는 `_config.yml`의 `exclude`로 md·txt·테스트·SQL·도구·docs를 빼고 루트의 html·js·css만 게시합니다. 새 파일이나 폴더가 사이트에 필요 없으면 exclude에 더합니다(같은 검사 테스트가 확인). 레포 자체는 공개라 github.com에서는 모든 파일이 보입니다.
 
 세금계산서 확인금액은 이미 설치된 별도 tax_invoice_amounts 원장을 읽기 전용으로 조회하며 계산서 작성일 기준과 부분 자료 범위를 표시합니다. 총매출(등록금액)·공급가액 집계분·목표 달성률·월별현황·세금계산서 화면의 주문 기반 금액과 합산하지 않습니다. TAX-LEDGER.md를 참고합니다.
 
@@ -46,8 +52,16 @@ GitHub Pull Request와 main 변경 시 Dashboard validation이 npm ci 후 문법
 
 RAW 화면의 Excel 업로드 버튼으로 파일을 선택합니다. 중단된 미리보기를 닫아도 같은 버튼으로 복귀하며, 수동 입력을 취소해도 업로드 결과는 유지됩니다. 새 파일로 바꾸려면 미리보기의 '업로드 내역 비우기'를 확인해야 합니다. 이 동작은 화면의 배치 상태만 비우며 이미 저장된 주문을 삭제하지 않습니다.
 
+과거 기록 복원(2026-12-01): 합류일(2026-09-01) 이전에 유실된 주문을 당시 계약 단가로 채울 때만 RAW Excel 업로드의 단가 알림에서 '과거 기록 복원: 엑셀 단가 유지'를 켤 수 있습니다. 기준일은 app.js의 `RAW_HISTORY_PRICE_CUTOFF`이며, 파일 안 모든 주문의 발주일이 그 이전일 때만 선택지가 보이고 제출 직전에도 다시 확인합니다. 하나라도 이후 날짜면 지금처럼 기준가 × 공급률 계산가로만 제출합니다. 켜면 알림이 뜬 줄만 엑셀 단가로 바뀌고, 변경 사유 앞에 `[과거 기록 복원 · 엑셀 단가 유지] … 계산가와 다른 단가 N줄 · Paid 차이 …원` 문구가 자동으로 붙어 관리자 승인 화면에 보입니다(`ChangeRequests.submit`의 `reasonPrefix`). 제출을 시작한 업로드는 단가 방식을 바꿀 수 없습니다. DB·승인 함수는 바꾸지 않았습니다. 승인 화면에 품목별 계산가 대비 차이표를 띄우는 것은 별도 과제입니다.
+
+RAW 업로드 담당자·증빙(2026-12-02): Excel에 `담당자` 칸이 있으면 그 이름으로 주문을 등록합니다(비우면 거래처 담당자). 오타 방지를 위해 기존 주문·거래처에 쓰인 이름만 받고, 거래처 현재 담당자와 다른 이름은 발주일이 2026-09-01 이전인 과거 기록에만 허용합니다(주문 당시 담당자를 남기기 위함). 주문 1건짜리 업로드는 미리보기에서 Drive 증빙을 함께 보낼 수 있고, 승인 때 새 주문에 연결됩니다. 새 주문은 계속 미입금·준비중으로만 등록되며 입금완료·출고완료는 승인 후 인보이스 목록에서 증빙과 함께 요청합니다.
+
 Excel 입력은 바코드·수량 컬럼과 각 품목의 바코드·수량·단가를 먼저 확인합니다. 빈 바코드 행을 조용히 제외하거나 잘못된 숫자를 0으로 바꾸지 않습니다. 오류가 하나라도 있으면 파일 전체를 저장 미리보기로 넘기지 않고 원본 행 번호와 이유를 표시합니다. 완전히 빈 행은 제외하며, 쉼표로 구분한 천 단위·소수·명시한 0·음수는 숫자 그대로 보존합니다. 기존 공급률 계산은 유지하고, 계산가가 없을 때는 단가를 직접 입력해야 합니다(0원은 0). 입력 검사와 별개로 실제 저장의 원자성은 기존과 같이 주문별입니다.
 
 계약 교환·반품 검토는 sql/contract-returns.sql을 먼저 설치합니다. 계약 승인 대기가 있으면 마이그레이션이 중단되므로 해당 요청을 정상 승인·반려한 뒤 실행합니다. 기존 before 스냅샷을 수정하거나 우회하지 않습니다. 교환·반품, 하자 책임, 원인 불명 처리 각각 확인 상태와 원문 근거를 저장하며 회사 협상 희망은 합의된 조건과 별도 표시합니다.
+
+미국 B2C 탭(2026-12-02): `us-b2c-model.js`(계산)·`us-b2c.js`(화면)가 `get_us_b2c_sales(p_start,p_end)` 읽기 전용 RPC만 씁니다. 자료는 BG-erpsystem Supabase에서 2026-12-02에 복사한 `erp` 스키마 스냅샷(Amazon·TikTok·Shopify 주문, RLS 켜짐·정책 없음, anon/authenticated 직접 권한 없음)이라 그 뒤 주문은 자동으로 들어오지 않습니다. 매출 기준은 ERP `report_channel_sales_daily`와 같습니다(posted 주문, 취소 아닌 주문의 취소 아닌 품목 net_amount 합, 0원·금액없음 주문은 따로 셈, 환불 값이 하나라도 비면 환불 합계는 모름). 메뉴는 '글로벌 B2C' 아래 Amazon·TikTok Shop·Shopify 세 탭이고(2026-12-02 변경, 이전 '미국 B2C' 통합 탭 대체), 같은 화면을 채널만 고정해 씁니다. 기본 기간은 그 채널 적재 끝일까지 12개월이며, 조회 기간을 적재 기간(`erp.system_channel_import_batch`)이 빈틈없이 덮지 못하면 합계에서 빼고 자료 끝일을 표시합니다. 채널마다 마지막 조회 기간·결과를 기억합니다. `sql/us-b2c-sales.sql`을 먼저 설치한 뒤 정적 파일을 배포합니다.
+
+상품 판매 탭(2026-12-16): `product-sales-model.js`(계산)·`product-sales.js`(화면)가 `get_product_sales(p_start,p_end,p_cmp_start,p_cmp_end)`와 `refresh_product_sales()` RPC만 씁니다. 수량은 `erp.product_sales_daily` 요약표에서 읽고, 요약표는 pg_cron이 30분마다 최근 120일·매일 새벽 전체를 다시 만듭니다. `sql/product-sales.sql`을 먼저 설치한 뒤 정적 파일을 배포합니다. 기준과 한계는 PRODUCT-SALES.md를 참고합니다.
 
 면세점 판매(신세계 온라인·오프라인, 롯데 온라인)는 sql/dutyfree-dashboard.sql의 별도 private 스냅샷과 회사 계정용 조회 RPC를 사용합니다. 스냅샷은 업로드 전용 계정(dutyfree-sync@entropy.internal) 하나만 전체 교체하며 형식·크기·생성 시각을 검증하고 더 오래된 자료는 거부합니다. 실제 매출·정산 자료와 계약 조건(수수료율·고정비)은 스냅샷에만 두고 공개 저장소에 넣지 않습니다. 정산 › 면세점 정산(consignment-settlement)과는 별개입니다. DUTYFREE.md를 참고합니다.

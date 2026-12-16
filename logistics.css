@@ -1,0 +1,123 @@
+/* 영업 대시보드 물류 요청 탭. style.css의 색·간격 변수와 .kpi/.card/.btn/.badge/.tab/.fg를 그대로 쓰고 여기서는 배치만 정한다. */
+.lg{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0}
+.lg .kpi-grid.lg-kpis{grid-template-columns:repeat(4,minmax(0,1fr))!important;margin-bottom:0}
+.lg-kpi{display:block;width:100%;min-width:0;text-align:left;border:1px solid transparent;font:inherit;color:var(--text);cursor:pointer}
+.lg-kpi span{display:block}
+.lg-kpi:hover{border-color:var(--border2)}
+.lg-kpi:focus-visible{outline:2px solid var(--purple);outline-offset:2px}
+.lg-kpi.on{background:var(--purple-light);border-color:var(--purple)}
+.lg-kpi.warn .val{color:var(--red)}
+.lg-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;justify-content:space-between}
+.lg .lg-tabs{margin-bottom:0;flex:1 1 auto;min-width:0}
+.lg-tabs .tab{border:0;border-bottom:2px solid transparent;background:none;font-family:inherit}
+.lg-tabs .tab.active{border-bottom-color:var(--purple)}
+.lg-count{font-size:10px;color:var(--text3);font-weight:400;font-variant-numeric:tabular-nums}
+.lg-search{flex:0 1 240px;min-width:0;padding:5px 8px;border:0.5px solid var(--border2);border-radius:var(--radius);font:inherit;font-size:11px;background:var(--bg2);color:var(--text)}
+.lg .card{margin-bottom:0}
+.lg-table td{vertical-align:top}
+.lg-row{cursor:pointer}
+.lg-nowrap{white-space:nowrap}
+.lg-title-cell{min-width:160px}
+.lg-late,.lg-f.lg-late dd{color:var(--red);font-weight:600}
+.lg-link{border:0;background:none;padding:0;font:inherit;color:var(--text);text-align:left;cursor:pointer;overflow-wrap:anywhere}
+.lg-link:hover{color:var(--purple);text-decoration:underline}
+.lg-table .lg-link{font-weight:500}
+.lg-muted{color:var(--text3);font-size:11px}
+.lg-empty{display:grid;justify-items:center;gap:10px;padding:28px 16px;text-align:center;color:var(--text2);font-size:12px}
+.lg-error{color:var(--red);font-size:12px;margin:0}
+.lg-error:empty{display:none}
+.lg-note{background:var(--green-light);color:var(--green);border-radius:var(--radius);padding:6px 10px;font-size:12px;margin:0}
+.lg-warn{vertical-align:middle}
+.lg-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* 상세·입력 창 */
+.lg-dialog{margin:auto;border:0.5px solid var(--border);border-radius:var(--radius-lg);padding:16px;width:min(720px,calc(100vw - 16px));max-height:calc(100vh - 32px);overflow-y:auto;background:var(--bg2);color:var(--text);font-size:12px}
+.lg-dialog::backdrop{background:rgb(0 0 0 / .35)}
+.lg-dialog>*+*,.lg-dialog form>*+*{margin-top:12px}
+.lg-dh{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.lg-dh h2{font-size:15px;margin:0;overflow-wrap:anywhere}
+.lg-kicker{font-size:11px;color:var(--text2);margin:0 0 2px}
+.lg-status{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.lg-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px 16px;margin:0}
+.lg-f{min-width:0}
+.lg-f dt{font-size:10px;color:var(--text2);font-weight:500;margin-bottom:2px}
+.lg-f dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.lg-wide{grid-column:1/-1}
+.lg-sec{border-top:0.5px solid var(--border);padding-top:10px}
+.lg-sec h3{font-size:12px;margin:0 0 8px}
+.lg-actions{display:flex;flex-wrap:wrap;gap:6px}
+.lg-pending{margin-top:10px;padding:12px;border:1px solid var(--border2);border-radius:var(--radius);background:var(--bg)}
+.lg-pending h4{font-size:12px;margin:0 0 8px}
+.lg-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.lg-dialog .fg label small{color:var(--text3);font-weight:400}
+.lg-dialog .fg input,.lg-dialog .fg select,.lg-dialog .fg textarea{font-size:12px;padding:6px 8px}
+.lg-dialog .fg textarea{min-height:60px}
+.lg-row-btns{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:6px;margin-top:10px}
+.lg-files,.lg-comments{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.lg-files li{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.lg-upload{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
+.lg-upload select{padding:5px 8px;border:0.5px solid var(--border2);border-radius:var(--radius);font:inherit;font-size:11px;background:var(--bg2);color:var(--text)}
+.lg-upload label.btn{position:relative}
+.lg-comments li{background:var(--bg3);border-radius:var(--radius);padding:6px 10px}
+.lg-comments p{margin:2px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.lg-cmeta{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;font-size:11px}
+.lg-cmeta time{color:var(--text3)}
+.lg-del{font-size:11px;color:var(--text2)}
+.lg-comment-form{display:flex;gap:6px;margin-top:8px}
+.lg-comment-form input{flex:1;min-width:0;padding:6px 8px;border:0.5px solid var(--border2);border-radius:var(--radius);font:inherit;background:var(--bg2);color:var(--text)}
+.lg-history summary{cursor:pointer;font-size:12px;font-weight:600}
+.lg-history ol{margin:8px 0 0;padding-left:1.2em;display:grid;gap:2px;color:var(--text2);font-size:11px}
+.lg-overseas{border:1px dashed var(--border2);border-radius:var(--radius);padding:10px;margin:12px 0 0}
+.lg-overseas[hidden]{display:none}
+.lg-overseas legend{font-size:11px;color:var(--text2);padding:0 4px}
+
+@media(max-width:768px){
+  .lg .kpi-grid.lg-kpis{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+  .lg-search{flex:1 1 100%}
+}
+@media(max-width:520px){
+  .lg-form-grid{grid-template-columns:minmax(0,1fr)}
+  .lg-dialog{padding:12px;max-height:calc(100vh - 16px)}
+}
+/* 파스토 양식(받는 곳·품목·목록 갱신 시각) */
+.lg-hint{margin:0;font-size:11px;color:var(--text2)}
+.lg-fassto{display:grid;gap:10px;margin-top:12px}
+.lg-fassto-box{border:1px solid var(--border2);border-radius:var(--radius);padding:10px;margin:0;min-width:0}
+.lg-fassto-box legend{font-size:11px;color:var(--text2);padding:0 4px}
+.lg-fassto-box legend small,.lg-items th small{color:var(--text3);font-weight:400}
+.lg-handler-only{margin-top:10px;padding-top:10px;border-top:1px dashed var(--border2)}
+.lg-stock{margin:0;font-size:11px;color:var(--text2)}
+.lg-stock.warn{color:var(--amber);background:var(--amber-light);border-radius:var(--radius);padding:4px 8px;font-weight:600}
+.lg-stock-results{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:4px;max-height:180px;overflow-y:auto}
+.lg-items{width:100%}
+.lg-items td,.lg-items th{vertical-align:top}
+.lg-items input,.lg-items select{width:100%;min-width:56px;font:inherit;font-size:12px;padding:4px 6px;border:0.5px solid var(--border2);border-radius:var(--radius);background:var(--bg2);color:var(--text)}
+.lg-item-warn{color:var(--amber);font-size:11px}
+.lg-sec h4{font-size:11px;margin:10px 0 6px;color:var(--text2)}
+.lg-error ul{margin:4px 0 0;padding-left:1.2em}
+
+/* 전사용 단독 페이지(logistics.html): 사이드바 대신 남색 머리띠 한 줄, 그 아래는 대시보드와 같은 상단 바·본문 */
+.lg-page{display:flex;flex-direction:column;height:100vh}
+.lg-page[hidden],.lg-login[hidden]{display:none}
+.lg-page-head{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--sidebar-bg);color:#fff;padding:9px 18px;flex-shrink:0}
+.lg-page-brand{display:flex;align-items:center;gap:8px;font-size:13px;color:rgba(255,255,255,.75);min-width:0}
+.lg-page-brand b{color:#fff;font-weight:700;margin-right:4px}
+.lg-page-brand i{font-size:17px;color:var(--sidebar-text)}
+.lg-page-user{display:flex;align-items:center;gap:12px;font-size:11px;min-width:0}
+.lg-page-link{display:inline-flex;align-items:center;gap:5px;color:rgba(255,255,255,.6);text-decoration:none;white-space:nowrap}
+.lg-page-link:hover{color:#fff}
+.lg-page-email{color:rgba(255,255,255,.5);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lg-page-out{background:none;border:none;color:rgba(255,255,255,.6);cursor:pointer;font-size:16px;padding:2px;line-height:1}
+.lg-page-out:hover{color:#fff}
+.lg-page .main{flex:1;min-height:0}
+.lg-login{position:fixed;inset:0;background:var(--sidebar-bg);display:flex;align-items:center;justify-content:center;flex-direction:column;padding:16px;z-index:50}
+.lg-login-head{text-align:center;margin-bottom:32px}
+.lg-login-head h1{color:#fff;font-size:22px;font-weight:700;margin-bottom:4px}
+.lg-login-head p{color:rgba(255,255,255,.45);font-size:13px}
+.lg-login-card{background:rgba(255,255,255,.06);border:.5px solid rgba(255,255,255,.12);border-radius:16px;padding:28px 32px;width:360px;max-width:100%;box-sizing:border-box}
+.lg-login-help{color:rgba(255,255,255,.5);font-size:11px;margin-bottom:16px;text-align:center}
+.lg-login-btn{width:100%;display:flex;align-items:center;justify-content:center;gap:10px;background:#fff;color:#1a1a1a;border:none;border-radius:10px;padding:12px 20px;font-size:13px;font-weight:600;cursor:pointer}
+.lg-login-btn:disabled{opacity:.6;cursor:default}
+.lg-login-error{margin-top:12px;font-size:11px;color:#F87171;text-align:center}
+.lg-login-foot{color:rgba(255,255,255,.25);font-size:10px;margin-top:28px}
+@media(max-width:600px){.lg-page-head{padding:8px 16px}.lg-page-link span,.lg-page-email{display:none}.lg-page-brand b{display:none}}

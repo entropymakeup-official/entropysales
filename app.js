@@ -35,9 +35,6 @@ const SURL = "https://qqmhxnwmasamkqsbnrvw.supabase.co";
 const SKEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFxbWh4bndtYXNhbWtxc2JucnZ3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODExNzEyMTgsImV4cCI6MjA5Njc0NzIxOH0.Un7Q3tOIIjalgaSFOyrgjMa-MuZ6GXhtt6DsVnE3Vy8";
 const sb = supabase.createClient(SURL, SKEY);
 const changeRequests=ChangeRequests.createClient({sb});
-globalThis.contactRegister=globalThis.Contacts?.mount({document,sb,client:changeRequests,getCustomers:()=>_customers,onMessage:message=>toast(message)});
-globalThis.contactImporter=globalThis.ContactsImport?.mount({document,phonebook:globalThis.contactRegister,getCustomers:()=>_customers,auth:sb.auth,onMessage:message=>toast(message)});
-globalThis.contactRegister?.setImporter(globalThis.contactImporter);
 globalThis.contractRegister=globalThis.Contracts?.mount({document,sb,client:changeRequests,getCustomers:()=>_customers,getDocuments:()=>_docs,
   openDocument:doc=>{const path=docStoragePath(doc);if(path)openStoredFile('documents',path);else toast('첨부된 원본 파일이 없습니다. 서류 관리에서 확인해 주세요.');},onMessage:message=>toast(message)});
 globalThis.invoiceAmounts=InvoiceAmounts.mount({document,client:changeRequests,auth:sb.auth,onMessage:message=>toast(message)});
@@ -95,16 +92,19 @@ globalThis.liveInventory = globalThis.LiveInventory?.mount({
   }
 });
 
-const MGRS = ['liah','Grace','Raye','Chloe','Ethan'];
+const MGRS = ['이상윤','liah','Grace','Raye','Chloe','Ethan'];
 const SALES_TYPES = ['Paid','FOC','GWP','Sample','Replacement','Lost'];
-const INV_ST = ['Ordered','Paid','Closed','Cancelled'];
+// 2026-12-07: 가발주(Provisional)는 확정 전 주문이다. 매출·분석 집계에서는 status!=='Provisional'로 뺀다.
+const INV_ST = ['Provisional','Ordered','Paid','Closed','Cancelled'];
 const TAX_ST = ['발행예정','발행완료','직접입금','직수출','취소'];
 let _taxRecords=[]; // {customer_id, month, status}
+let _purchaseConfirmations=[]; // null이면 읽기 실패
 const DOC_TYPES = ['사업자등록증','통장사본','LOA','인증서','제품 서류','계약서','기타'];
-const SUPPLIER = {name:'㈜브랜드지놈',addr:'서울특별시 용산구 독서당로 94, 4층',ceo:'박소희',contact:'박주현',phone:'010-3170-3423',bizType:'도매 및 소매업'};
 
 // ─── 캐시 ───
 let _customers=[], _products=[], _invoices=[], _items=[], _stocks=[], _docs=[], _schedules=[];
+// 거래처별 기준 소비자가(계약상 수정 국내 소비자가). 표가 아직 없으면 빈 배열로 두고 RSP 기준으로 계산합니다.
+let _customerRetailPrices=[];
 let _editInv=null, _editCust=null, _editProd=null;
 let _uploadData=null;
 
@@ -131,8 +131,12 @@ function genInvNo(code,date){
   return `${code}_${ym}_${seq}`;
 }
 
-function statusBadge(s){const m={Ordered:'bg-amber',Paid:'bg-green',Closed:'bg-gray',Cancelled:'bg-red'};return`<span class="badge ${m[s]||'bg-gray'}">${s||'-'}</span>`;}
-function shipBadge(s){return s==='출고완료'?`<span class="badge bg-green">출고완료</span>`:`<span class="badge bg-amber">준비중</span>`;}
+function statusBadge(s){const m={Provisional:'bg-gray',Ordered:'bg-amber',Paid:'bg-green',Closed:'bg-gray',Cancelled:'bg-red'};return`<span class="badge ${m[s]||'bg-gray'}">${s==='Provisional'?'가발주':s||'-'}</span>`;}
+// missing: 출고완료인데 선적서류가 없는 주문(shipMissingEvidence)도 '출고완료(증빙없음)'으로 보인다.
+function shipBadge(s,missing){
+  if(s==='출고완료(증빙없음)'||(s==='출고완료'&&missing))return `<span class="badge bg-gray" title="출고됐지만 선적서류가 없습니다">출고완료(증빙없음)</span>`;
+  return s==='출고완료'?`<span class="badge bg-green">출고완료</span>`:`<span class="badge bg-amber">준비중</span>`;
+}
 function stBadge(s){const n=(s==='GWP'||s==='Sample')?'FOC':s;const m={Paid:'bg-green',FOC:'bg-red',Replacement:'bg-amber',Lost:'bg-coral'};return '<span class="badge '+(m[n]||'bg-gray')+'">'+n+'</span>';}
 // 품목별 운송 방식 (Air/Sea/미지정). 같은 품목을 항공·해상으로 나눈 주문을 구분한다.
 // RAW 입력의 비고는 주문 단위 기존 invoices.note에 저장합니다(인보이스 상세·거래명세서 비고와 같은 값).
@@ -174,9 +178,11 @@ function resetApplicationData(){
   // 로그아웃·계정 전환 시 이전 계정의 조회 결과와 진행 중인 로드를 무효화
   _loadAllGeneration++;
   _loadAllPromise=null;
+  if(typeof goStartPage==='function')goStartPage.done=false;
   resetDashboardTaxLedger();
   resetDashboardConsignment();
-  _customers=[];_products=[];_invoices=[];_items=[];_stocks=[];_docs=[];_schedules=[];_taxRecords=[];
+  globalThis.resetSalesOverview?.();
+  _customers=[];_products=[];_invoices=[];_items=[];_stocks=[];_docs=[];_schedules=[];_taxRecords=[];_customerRetailPrices=[];
   _dashSnapshot=null;_dashPeriod=null;_consignFilter=null;
   const content=document.getElementById('content');
   if(content)content.innerHTML=loading();
@@ -197,7 +203,7 @@ async function loadAll(){
 
 async function _loadAllInner(generation=_loadAllGeneration){
   // 모든 쿼리 동시에 병렬 실행 (세금계산서 확인금액 원장·면세점 정산 원장은 별도 상태로 읽고 주문 매출에 합산하지 않음)
-  const [c,p,inv,s,d,sch,goal,tr]=await Promise.all([
+  const [c,p,inv,s,d,sch,goal,tr,crp,,,sp,pcs]=await Promise.all([
     sb.from('customers').select('*').order('name'),
     sb.from('products').select('*').order('name'),
     sb.from('invoices').select('*').order('order_date',{ascending:false}),
@@ -206,8 +212,11 @@ async function _loadAllInner(generation=_loadAllGeneration){
     sb.from('schedules').select('*').order('date'),
     sb.from('app_settings').select('value').eq('key','revenue_goal').maybeSingle(),
     sb.from('tax_records').select('*'),
+    sb.from('customer_retail_prices').select('*').order('barcode'),
     loadDashboardTaxLedger(),
-    loadDashboardConsignment()
+    loadDashboardConsignment(),
+    sb.from('app_settings').select('value').eq('key','supplier_profile').maybeSingle(),
+    sb.from('purchase_confirmations').select('doc_number,customer_id,issued_date,amount_krw,qty_text,tax_invoice_approval_number')
   ]);
   if(generation!==_loadAllGeneration)return false;
   // invoice_items 전체 로드 - 1000행씩 끝까지 페이지네이션 (상한 없음). 세션이 바뀌면 이전 조회를 캐시에 반영하지 않음.
@@ -227,11 +236,14 @@ async function _loadAllInner(generation=_loadAllGeneration){
   _stocks=s.data||[];
   _docs=d.data||[];
   _schedules=sch.data||[];
+  _supplierProfile=parseSupplierProfile(sp?.data?.value);
   if(goal?.data){
     _revenueGoal=parseFloat(goal.data.value)||0;
     localStorage.setItem('revenue_goal',_revenueGoal);
   }
   _taxRecords=tr.data||[];
+  _purchaseConfirmations=pcs&&!pcs.error?(pcs.data||[]):null;
+  _customerRetailPrices=crp?.error?[]:(crp?.data||[]);
   _items=loadedItems;
   return true;
 }
@@ -248,11 +260,46 @@ function closeSidebar(){
   document.querySelector('.sidebar').classList.remove('open');
   document.getElementById('sidebar-overlay').classList.remove('open');
 }
-function go(page){
+// 해외 B2C 메뉴: 채널마다 한 탭. 화면은 us-b2c.js 하나를 채널을 고정해 쓴다.
+const B2C_PAGES={'b2c-amazon':{channel:'AMAZON',title:'Amazon'},'b2c-tiktok':{channel:'TIKTOK',title:'TikTok Shop'},'b2c-shopify':{channel:'SHOPIFY',title:'Shopify'}};
+// 사이드바 국내/해외 전환. data-region이 있는 메뉴만 숨기고, 없는 메뉴(B2B·업무·거래처·제품·서류)는 항상 보인다.
+// 다른 쪽 메뉴로 이동하면(대시보드 카드의 '면세점 정산' 링크 등) 그쪽으로 전환한다. 마지막 선택은 이 브라우저에 기억한다.
+const NAV_REGION_KEY='navRegion';
+const NAV_REGION_LABEL={kr:'국내',global:'해외'};
+// 국내·해외 양쪽에 같은 화면이 있는 B2B 메뉴. 고른 쪽 거래처의 주문만 보여 준다.
+const REGIONAL_B2B_PAGES=new Set(['dash','invoices','custanalysis','monthly']);
+let _navRegion='kr',_currentPage='';
+// 거래처 마스터 국가가 South Korea면 국내, 그 밖(해외 거래처의 과세 건 포함)은 해외. 기준은 DashboardModel.customerRegion.
+function regionInvoices(){return DashboardModel.invoicesInRegion(_invoices,_customers,_navRegion);}
+function setNavRegion(region,opts={}){
+  if(region!=='kr'&&region!=='global')region='kr';
+  const changed=region!==_navRegion;
+  _navRegion=region;
+  try{localStorage.setItem(NAV_REGION_KEY,region);}catch(e){}
+  document.querySelectorAll('.sidebar [data-region]').forEach(el=>{el.classList.toggle('region-hidden',el.dataset.region!==region);});
+  document.querySelectorAll('.sidebar [data-region-btn]').forEach(b=>{const on=b.dataset.regionBtn===region;b.classList.toggle('on',on);b.setAttribute('aria-pressed',on?'true':'false');});
+  // 전환 버튼을 눌렀을 때 국내·해외 공통 B2B 화면을 보고 있었으면 같은 화면의 다른 쪽으로 바꾼다.
+  if(opts.user&&changed&&REGIONAL_B2B_PAGES.has(_currentPage))go(_currentPage);
+}
+function initNavRegion(){
+  let saved='kr';
+  try{saved=localStorage.getItem(NAV_REGION_KEY)||'kr';}catch(e){}
+  setNavRegion(saved);
+}
+function go(page,region){
+  const navRegion=region||document.getElementById('nav-'+page)?.dataset.region;
+  if(navRegion)setNavRegion(navRegion);
+  _currentPage=page;
+  if(page==='dash')setDashboardRegion(_navRegion);
   if(page!=='productmaster')globalThis.productMaster?.hide();
-  if(page!=='contacts'){globalThis.contactImporter?.close();globalThis.contactRegister?.hide();}
   if(page!=='contracts')globalThis.contractRegister?.hide();
   if(page!=='tasks')globalThis.teamTasks?.hide();
+  if(page!=='logistics')globalThis.logistics?.hide();
+  if(page!=='support')globalThis.supportRequests?.hide();
+  if(!B2C_PAGES[page])globalThis.usB2c?.hide();
+  if(page!=='kr-b2c')globalThis.krB2c?.hide();
+  if(page!=='kr-b2c-close')globalThis.krB2cClose?.hide();
+  if(page!=='product-sales')globalThis.productSales?.hide();
   if(page!=='dutyfree')globalThis.dutyfree?.hide();
   globalThis.invoiceSheetStatus?.show(page);
   if(page==='inventory'){
@@ -263,24 +310,41 @@ function go(page){
     globalThis.inventoryHistory?.hide();
   }
   document.querySelectorAll('.ni').forEach(el=>el.classList.remove('active'));
-  const n=document.getElementById('nav-'+page);if(n)n.classList.add('active');
-  const titles={dash:'대시보드',upload:'파일 업로드 → 인보이스 생성',invoices:'인보이스',raw:'RAW 데이터',monthly:'월별 현황',forecast:'재고 포캐스팅',inventory:'실시간 재고',tax:'세금계산서',consign:'면세점 정산',customers:'거래처 마스터',contacts:'거래처 연락처',contracts:'계약서',docs:'서류 관리',products:'제품 목록',calendar:'달력',custanalysis:'업체별 분석',productanalysis:'제품별 분석'};
-  document.getElementById('page-title').textContent=page==='productmaster'?'제품 마스터':titles[page]||page;
+  const n=document.getElementById('nav-'+page)||document.getElementById('nav-'+page+'-'+_navRegion);if(n)n.classList.add('active');
+  const titles={dash:'대시보드',overview:'대시보드 · 영업 전체',upload:'파일 업로드 → 인보이스 생성',invoices:'주문·인보이스',raw:'주문 품목 RAW',monthly:'월별 매출',forecast:'재고 포캐스팅',inventory:'실시간 재고',tax:'국내 B2B · 세금계산서',consign:'국내 B2B · 면세점 정산',customers:'거래처 마스터',contracts:'계약서',docs:'거래처 서류',products:'주문용 제품 목록',calendar:'달력',custanalysis:'거래처별 분석',productanalysis:'제품별 분석'};
+  document.getElementById('page-title').textContent=page==='productmaster'?'제품 마스터':(REGIONAL_B2B_PAGES.has(page)?NAV_REGION_LABEL[_navRegion]+' B2B · ':'')+(titles[page]||page);
   if(page==='productmaster'){globalThis.productMaster?.show();return;}
   if(page==='tasks'){document.getElementById('page-title').textContent='업무 목록';globalThis.teamTasks?.show();return;}
   if(page==='dutyfree'){document.getElementById('page-title').textContent='면세점 판매';globalThis.dutyfree?.show();return;}
-  ({dash:renderDash,upload:renderUpload,invoices:renderInvoices,raw:renderRaw,monthly:renderMonthly,forecast:renderForecast,tax:renderTax,consign:renderConsignPage,customers:renderCustomers,contacts:()=>globalThis.contactRegister?.show(),contracts:renderContracts,docs:renderDocs,products:renderProducts,calendar:renderCalendar,custanalysis:renderCustAnalysis,productanalysis:renderProductAnalysis})[page]?.();
+  if(page==='logistics'){document.getElementById('page-title').textContent='물류 요청';globalThis.logistics?.show();return;}
+  if(page==='support'){document.getElementById('page-title').textContent='경영지원 요청';globalThis.supportRequests?.show();return;}
+  if(page==='kr-b2c'){document.getElementById('page-title').textContent='국내 B2C · 매출 실적';globalThis.krB2c?.show();return;}
+  if(page==='kr-b2c-close'){document.getElementById('page-title').textContent='국내 B2C · 결산 매출';globalThis.krB2cClose?.show();return;}
+  if(page==='product-sales'){document.getElementById('page-title').textContent='상품 판매 · 판매수량';globalThis.productSales?.show();return;}
+  if(B2C_PAGES[page]){const b=B2C_PAGES[page];document.getElementById('page-title').textContent='해외 B2C · '+b.title;globalThis.usB2c?.show(b.channel);return;}
+  ({overview:renderSalesOverview,dash:renderDash,upload:renderUpload,invoices:renderInvoices,raw:renderRaw,monthly:renderMonthly,forecast:renderForecast,tax:renderTax,consign:renderConsignPage,customers:renderCustomers,contracts:renderContracts,docs:renderDocs,products:renderProducts,calendar:renderCalendar,custanalysis:renderCustAnalysis,productanalysis:renderProductAnalysis})[page]?.();
 }
 let _contractCustomer='';
 function renderContracts(){globalThis.contractRegister?.show(_contractCustomer);_contractCustomer='';}
 function openCustomerContracts(id){_contractCustomer=id;cm('m-cust');go('contracts');}
+// 로그인 후 첫 화면. 슬랙 물류 알림 링크(logistics.html → index.html?logistics=<id>)로 왔으면 물류 요청 탭과 그 요청을 연다.
+// 세션 확인(초기화)과 로그인 이벤트가 둘 다 앱을 띄울 수 있어 두 번 불릴 수 있다. 두 번째가 대시보드로 되돌리지 않게 한 번만 한다.
+function goStartPage(){
+  if(goStartPage.done)return;
+  goStartPage.done=true;
+  globalThis.initNavRegion?.();
+  const id=globalThis.logistics?.takeUrlRequest?.();
+  if(id==null){go('overview');return;}
+  go('logistics');
+  if(id)globalThis.logistics.openRequest(id);
+}
 
 
 
 // ─── DASHBOARD ───
 function renderDash(){
   document.getElementById('topbar-actions').innerHTML='<button class="btn" style="background:#4A154B;color:#fff;border-color:#4A154B" onclick="openWeeklyReport()"><i class="ti ti-brand-slack"></i> 기간별 보고서</button>';
-  const summary=DashboardModel.summarizeSupply(_invoices,_items,dashboardPeriod(),_customers);
+  const summary=DashboardModel.summarizeSupply(dashboardInvoices(),_items,dashboardPeriod(),_customers);
   _dashSnapshot=summary;
   const totalRev=summary.revenue,totalFoc=summary.foc;
   const custE=Object.entries(summary.byCustomer).sort((a,b)=>b[1]-a[1]).slice(0,8);
@@ -295,11 +359,11 @@ function renderDash(){
   <div class="kpi-grid dash-overview">
     ${dashboardMetricCard('recordedRevenue','총매출(등록금액)',summary.recordedRevenue,'세금 기준 확인 필요 금액 포함 · 근거 주문 보기 →')}
     ${dashboardMetricCard('foc','무료 제공 평가금액',totalFoc,`총매출 대비 ${summary.recordedRevenue>0?(totalFoc/summary.recordedRevenue*100).toFixed(1):0}% · 근거 주문 보기 →`)}
-    ${dashboardGoalCard()}
+    ${_dashRegion?'':dashboardGoalCard()}
   </div>
   </section>
-  ${dashboardTaxLedgerPanel()}
-  ${dashboardConsignmentPanel()}
+  ${_dashRegion==='global'?'':dashboardTaxLedgerPanel()}
+  ${_dashRegion==='global'?'':dashboardConsignmentPanel()}
   <section aria-label="공급가액 상세 분석">
   <h3 class="dash-section-title">공급가액 상세 분석</h3>
   <div class="kpi-grid dash-kpis">
@@ -562,8 +626,8 @@ function _generateReport(yr,weekNum,wStart,wEnd){
   const lwStartD=new Date(lwEndD);lwStartD.setDate(lwEndD.getDate()-periodDays+1);
   const lwStart=toStr(lwStartD);const lwEnd=toStr(lwEndD);
 
-  const thisWeekInvs=_invoices.filter(v=>(v.order_date||'')>=wStart&&(v.order_date||'')<=wEnd);
-  const lastWeekInvs=_invoices.filter(v=>(v.order_date||'')>=lwStart&&(v.order_date||'')<=lwEnd);
+  const thisWeekInvs=_invoices.filter(v=>v.status!=='Provisional').filter(v=>(v.order_date||'')>=wStart&&(v.order_date||'')<=wEnd);
+  const lastWeekInvs=_invoices.filter(v=>v.status!=='Provisional').filter(v=>(v.order_date||'')>=lwStart&&(v.order_date||'')<=lwEnd);
 
   const calcRev=invs=>invs.reduce((a,v)=>a+getInvItems(v.id).filter(i=>i.sales_type==='Paid').reduce((b,i)=>b+InvoiceAmounts.amount(i),0),0);
   const thisRev=calcRev(thisWeekInvs);
@@ -760,6 +824,65 @@ ${msg}`}],
   }
 }
 
+// ─── 거래명세서 공급자 정보(직인·연락처) ───
+// 회사 직인과 담당자 연락처는 공개 저장소에 두지 않는다. app_settings.supplier_profile(회사 로그인 사용자만 읽기)에서 읽고, 바꿀 때는 변경 요청·승인을 거친다.
+let _supplierProfile=null, _supplierStampDraft='';
+function parseSupplierProfile(value){
+  try{
+    const p=JSON.parse(value||'');
+    if(!p||typeof p!=='object'||!p.name||!/^[A-Za-z0-9+/]+={0,2}$/.test(p.stamp_png_base64||''))return null;
+    return p;
+  }catch(e){return null;}
+}
+function supplierFor(invMgr){
+  const p=_supplierProfile;if(!p)return null;
+  const phones=p.manager_phones||{};
+  return {name:p.name||'',addr:p.addr||'',ceo:p.ceo||'',contact:invMgr||p.default_contact||'',phone:phones[String(invMgr||'').toLowerCase()]||p.default_phone||'',bizType:p.biz_type||'도매 및 소매업',stamp:p.stamp_png_base64};
+}
+function openSupplierProfile(){
+  const p=_supplierProfile||{};
+  const set=(id,v)=>{const el=document.getElementById(id);if(el)el.value=v||'';};
+  set('sp-name',p.name);set('sp-addr',p.addr);set('sp-ceo',p.ceo);set('sp-default-contact',p.default_contact);set('sp-default-phone',p.default_phone);set('sp-biz-type',p.biz_type||'도매 및 소매업');
+  set('sp-phones',Object.entries(p.manager_phones||{}).map(([k,v])=>k+'='+v).join('\n'));
+  _supplierStampDraft=p.stamp_png_base64||'';
+  const file=document.getElementById('sp-stamp');if(file)file.value='';
+  renderSupplierStamp();
+  om('m-supplier');
+}
+function renderSupplierStamp(){
+  const img=document.getElementById('sp-stamp-preview');if(!img)return;
+  img.src=_supplierStampDraft?'data:image/png;base64,'+_supplierStampDraft:'';
+  img.style.display=_supplierStampDraft?'':'none';
+}
+function readSupplierStamp(input){
+  const file=input?.files?.[0];if(!file)return;
+  if(file.type!=='image/png'||file.size>200*1024){toast('직인은 200KB 이하 PNG 파일만 올릴 수 있습니다.');input.value='';return;}
+  const reader=new FileReader();
+  reader.onload=()=>{_supplierStampDraft=String(reader.result).split(',')[1]||'';renderSupplierStamp();};
+  reader.readAsDataURL(file);
+}
+function parseManagerPhones(text){
+  const out={};
+  for(const raw of String(text||'').split(/\r?\n/)){
+    const line=raw.trim();if(!line)continue;
+    const i=line.indexOf('=');
+    if(i<1)throw Error('담당자 연락처는 "담당자=번호" 형식으로 한 줄에 하나씩 적어 주세요: '+line);
+    out[line.slice(0,i).trim().toLowerCase()]=line.slice(i+1).trim();
+  }
+  return out;
+}
+async function saveSupplierProfile(){
+  const v=id=>(document.getElementById(id)?.value||'').trim();
+  let phones;
+  try{phones=parseManagerPhones(v('sp-phones'));}catch(e){toast(e.message);return;}
+  const profile={name:v('sp-name'),addr:v('sp-addr'),ceo:v('sp-ceo'),default_contact:v('sp-default-contact'),default_phone:v('sp-default-phone'),biz_type:v('sp-biz-type'),manager_phones:phones,stamp_png_base64:_supplierStampDraft};
+  if(!profile.name||!profile.stamp_png_base64){toast('상호와 직인 이미지는 꼭 필요합니다.');return;}
+  try{
+    const before=await changeRequests.read('app_settings',{key:'supplier_profile'});
+    if(await requestRow('app_settings',before?'update':'insert',{key:'supplier_profile'},{key:'supplier_profile',value:JSON.stringify(profile)},before))cm('m-supplier');
+  }catch(e){toast('요청 실패: '+e.message);}
+}
+
 // ─── 거래명세서 다운로드 ───
 function downloadMeongse(inv){
   const c=custByName(inv.customer)||{};
@@ -773,9 +896,8 @@ function downloadMeongse(inv){
   const dateLabel=ym.slice(0,4)+'-'+ym.slice(4,6)+'-'+ym.slice(6,8);
   const custName=inv.customer||'';
   const invMgr=inv.mgr||'';
-  const mgrPhone={'grace':'010-3170-3423','Grace':'010-3170-3423','raye':'010-8059-9883','Raye':'010-8059-9883','liah':'010-3530-7558','Liah':'010-3530-7558','chloe':'010-3085-1513','Chloe':'010-3085-1513','ethan':'010-4097-7164','Ethan':'010-4097-7164'};
-  const S={name:'㈜브랜드지놈',addr:'서울특별시 용산구 독서당로 94, 4층',ceo:'박소희',contact:invMgr,phone:mgrPhone[invMgr]||'010-3170-3423',bizType:'도매 및 소매업'};
-  const stampB64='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';
+  const S=supplierFor(invMgr);
+  if(!S){toast('거래명세서 공급자 정보(직인·연락처)가 없습니다. 공급자 정보를 등록·승인한 뒤 다시 시도하세요.');openSupplierProfile();return;}
   const totalQty=items.reduce((a,it)=>a+(it.qty||0),0);
   const totalAmt=items.reduce((a,it)=>a+InvoiceAmounts.amount(it),0);
 
@@ -830,7 +952,7 @@ function downloadMeongse(inv){
       <td colspan="5" class="title-row" style="font-size:18px;font-weight:900;letter-spacing:4px;text-align:center">거 래 명 세 표</td>
       <td rowspan="2" style="background:#FEF2CB;text-align:center;font-weight:600;font-size:10px;vertical-align:middle;padding:4px;width:100px">Invoice No.<br/><br/><strong style="font-size:12px">${inv.no||''}</strong></td>
       <td rowspan="2" style="width:76px;background:#fff!important;text-align:center;vertical-align:middle;border:1px solid #999;padding:2px;border-top:1px solid #999">
-        <img src="data:image/png;base64,${stampB64}" style="width:68px;height:68px;object-fit:contain"/>
+        <img src="data:image/png;base64,${S.stamp}" style="width:68px;height:68px;object-fit:contain"/>
       </td>
     </tr>
     <!-- 공급받는자 -->
@@ -891,7 +1013,7 @@ function downloadMeongse(inv){
 
 
 function exportInvoices(){
-  const list=_invoices;
+  const list=regionInvoices();
   if(!list.length){toast('데이터가 없습니다.');return;}
   const headers=['인보이스번호','거래처','담당자','발주일','입금일','출고일','Paid 매출','FOC','Status','출고상태'];
   const rows=list.map(v=>{
@@ -973,6 +1095,14 @@ async function uploadInvDoc(input){toast('파일 연결은 관리자 승인이 �
 async function deleteInvDoc(invId,name){toast('기존 파일의 직접 삭제는 중지됐습니다. 승인 절차를 지원하는 Drive 증빙 연결을 사용해 주세요.');}
 
 // ─── INVOICES ───
+// 영업 전체 대시보드 점검 칸에서 온 이동: 고른 쪽 주문·인보이스를 열고 입금·출고 필터를 미리 고른다.
+function openInvoices(region,preset={}){
+  go('invoices',region);
+  const pay=document.getElementById('fi-pay'),sh=document.getElementById('fi-sh');
+  if(pay)pay.value=preset.pay||'';
+  if(sh)sh.value=preset.ship||'';
+  filterInv();
+}
 function renderInvoices(){
   loadDriveDocs();
   globalThis.invoiceSheetStatus?.refresh();
@@ -980,8 +1110,8 @@ function renderInvoices(){
   document.getElementById('content').innerHTML=`
   <div class="fb">
     <input id="fi-q" placeholder="인보이스번호 / 거래처..." oninput="filterInv()" style="width:190px"/>
-    <select id="fi-pay" onchange="filterInv()"><option value="">입금 전체</option><option>미입금</option><option>입금완료</option><option>무상 종결</option></select>
-    <select id="fi-sh" onchange="filterInv()"><option value="">출고 전체</option><option>준비중</option><option>출고완료</option></select>
+    <select id="fi-pay" onchange="filterInv()"><option value="">입금 전체</option><option>미입금</option><option>입금완료</option><option>무상 종결</option><option>가발주</option></select>
+    <select id="fi-sh" onchange="filterInv()"><option value="">출고 전체</option><option>준비중</option><option>출고완료</option><option>출고완료(증빙없음)</option></select>
     <select id="fi-mg" onchange="filterInv()"><option value="">담당자 전체</option>${MGRS.map(m=>`<option>${m}</option>`).join('')}</select>
     <select id="fi-foc" onchange="filterInv()"><option value="">FOC 전체</option><option>FOC 있음</option><option>FOC 없음</option></select>
   </div>
@@ -1003,7 +1133,7 @@ function filterInv(){
   // FOC = 수기 FOC 금액 + 품목 sales_type FOC (매출 합계에는 포함하지 않음)
   const focOf=v=>{const items=getInvItems(v.id);return{amt:(parseFloat(v.foc)||0)+itemsByType(items,'FOC'),qty:itemsQtyByType(items,'FOC')};};
   const hasFoc=v=>{const f=focOf(v);return f.amt>0||f.qty>0;};
-  const list=_invoices.filter(v=>(!qn||(v.no+v.customer).toLowerCase().replace(/\s/g,'').includes(qn))&&(!pay||payFilterMatch(v,pay))&&(!sh||v.ship_status===sh)&&(!mg||v.mgr===mg)&&(!focF||(focF==='FOC 있음'?hasFoc(v):!hasFoc(v))));
+  const list=regionInvoices().filter(v=>(!qn||(v.no+v.customer).toLowerCase().replace(/\s/g,'').includes(qn))&&(!pay||payFilterMatch(v,pay))&&(!sh||(sh==='출고완료(증빙없음)'?shipMissingEvidence(v):v.ship_status===sh))&&(!mg||v.mgr===mg)&&(!focF||(focF==='FOC 있음'?hasFoc(v):!hasFoc(v))));
   window._inv_filtered=list;
   const count=document.getElementById('inv-count');
   if(count){const foc=list.reduce((a,v)=>{const f=focOf(v);return{amt:a.amt+f.amt,qty:a.qty+f.qty,n:a.n+(f.amt>0||f.qty>0?1:0)};},{amt:0,qty:0,n:0});
@@ -1024,7 +1154,7 @@ function filterInv(){
       <td id="inv-pay-${v.id}" aria-busy="${_invoiceStatusPending.has(v.id)}" style="white-space:nowrap;cursor:pointer" title="주문 상태 변경(입금완료·취소 등)" onclick="openInvoiceStatusRequest('${v.id}')">
         ${invoicePaymentMarkup(v,rev)}
       </td>
-      <td>${v.status==='Cancelled'?`<span id="inv-ship-${v.id}" class="badge bg-red" style="cursor:pointer" title="취소된 주문은 출고하지 않습니다" onclick="openInvoiceStatusRequest('${v.id}')">취소</span>`:`<select id="inv-ship-${v.id}" ${_invoiceStatusPending.has(v.id)?'disabled':''} class="ss s${(v.ship_status||'준비중').replace(/\s/g,'')}" onchange="openInvoiceStatusRequest('${v.id}',this)"><option ${!v.ship_status||v.ship_status==='준비중'?'selected':''}>준비중</option><option ${v.ship_status==='출고완료'?'selected':''}>출고완료</option></select>${v.ship_status==='출고완료'?verificationMarkup(v.ship_verified_by,v.ship_verified_at):''}`}</td>
+      <td>${v.status==='Cancelled'?`<span id="inv-ship-${v.id}" class="badge bg-red" style="cursor:pointer" title="취소된 주문은 출고하지 않습니다" onclick="openInvoiceStatusRequest('${v.id}')">취소</span>`:v.status==='Provisional'?`<span id="inv-ship-${v.id}" class="badge bg-gray" style="cursor:pointer" title="가발주는 출고하지 않습니다. 발주가 확정되면 미입금(Ordered)으로 바꿔 주세요." onclick="openInvoiceStatusRequest('${v.id}')">출고 전(가발주)</span>`:`<select id="inv-ship-${v.id}" ${_invoiceStatusPending.has(v.id)?'disabled':''} class="${shipClass(v.ship_status)}" onchange="openInvoiceStatusRequest('${v.id}',this)">${shipStatuses().map(s=>`<option ${(v.ship_status||'준비중')===s?'selected':''}>${s}</option>`).join('')}</select><span id="inv-ship-ev-${v.id}">${shipEvidenceMarkup(v)}</span>${v.ship_status==='출고완료'?verificationMarkup(v.ship_verified_by,v.ship_verified_at):''}`}</td>
       <td class="inv-hide-mobile" onclick="event.stopPropagation()"><input data-invoice-tracking="${v.id}" type="text" placeholder="-" value="${v.tracking_num||''}"
         style="border:none;background:transparent;font-size:11px;width:120px;color:var(--text);outline:none;border-bottom:1px solid var(--border);padding:2px 4px"
         onchange="updTracking('${v.id}',this.value)"/></td>
@@ -1112,15 +1242,17 @@ async function updTracking(id,val){
 
 const _invoiceStatusPending=new Set();
 // 입금 상태 이름. Closed는 받을 돈이 없는 무상 주문을 닫은 상태(무상 종결)로, 입금완료와 구분한다.
-function payStatusLabel(status){return status==='Paid'?'입금완료':status==='Closed'?'무상 종결':status==='Cancelled'?'취소':'미입금';}
-function payFilterMatch(v,pay){return pay==='입금완료'?v.status==='Paid':pay==='무상 종결'?v.status==='Closed':!['Paid','Closed'].includes(v.status);}
+// Provisional은 확정 전 가발주로, 입금·출고 대상이 아니다.
+function payStatusLabel(status){return status==='Paid'?'입금완료':status==='Closed'?'무상 종결':status==='Cancelled'?'취소':status==='Provisional'?'가발주':'미입금';}
+function payFilterMatch(v,pay){return pay==='입금완료'?v.status==='Paid':pay==='무상 종결'?v.status==='Closed':pay==='가발주'?v.status==='Provisional':!['Paid','Closed','Provisional'].includes(v.status);}
 function invoicePaymentMarkup(inv,rev){
   if(_invoiceStatusPending.has(inv.id))return '<span class="badge bg-gray">저장 중…</span>';
   if(inv.status==='Cancelled')return '<span class="badge bg-red">취소</span>';
+  if(inv.status==='Provisional')return '<span class="badge bg-gray" title="확정 전 가발주입니다. 매출·미수 집계에 넣지 않습니다.">가발주</span>';
   if(inv.status==='Closed')return `<span class="badge bg-gray" title="유상 금액이 없어 정산 대상이 아닌 주문(무상 종결)">무상 종결</span>${verificationMarkup(inv.pay_verified_by,inv.pay_verified_at)}`;
   // 유상 금액이 없는 주문(FOC·샘플만 나간 건)은 입금 대상이 아니므로 품목 유형으로 표시한다.
   if(rev<=0){
-    const names={FOC:'FOC',Sample:'샘플',GWP:'GWP',Replacement:'교체품',Lost:'분실'};
+    const names={FOC:'FOC',Sample:'샘플',GWP:'GWP',Replacement:'교체품',Lost:'미출고'};
     const types=SALES_TYPES.filter(t=>t!=='Paid'&&getInvItems(inv.id).some(i=>i.sales_type===t)).map(t=>names[t]);
     return types.length?`<span class="badge bg-gray" title="유상 품목이 없어 입금 대상이 아닙니다">${types.join('·')}</span>`:'<span style="color:var(--text3)">-</span>';
   }
@@ -1133,6 +1265,14 @@ function verificationMarkup(by,at){
   if(!by)return '';
   return `<div class="inv-verified" style="font-size:9px;color:var(--text3)" title="${esc(by)}">${esc(`검증 ${by.split('@')[0]} · ${String(at||'').slice(0,10)}`)}</div>`;
 }
+// 2026-11-13: 실제로 나갔지만 선적서류가 없는 주문을 '준비중'과 구분한다.
+// 저장된 '출고완료(증빙없음)' 상태와, 출고완료인데 선적서류가 연결되지 않은 주문을 같은 '증빙없음'으로 본다.
+function shipStatuses(){return ['준비중','출고완료','출고완료(증빙없음)'];}
+// Drive 증빙을 불러오기 전에는 출고완료 주문을 '증빙없음'으로 판단하지 않는다.
+function shipMissingEvidence(v){return v.ship_status==='출고완료(증빙없음)'||(v.ship_status==='출고완료'&&typeof _driveState!=='undefined'&&_driveState==='ready'&&!_driveRows.some(d=>d.invoice_id===v.id&&d.type==='선적서류'));}
+function shipClass(s){return 'ss s'+(s==='출고완료(증빙없음)'?'증빙없음':String(s||'준비중').replace(/\s/g,''));}
+// 출고완료인데 선적서류가 없는 주문 옆에 붙이는 표시(저장 상태가 이미 '증빙없음'이면 선택 상자에 보이므로 생략).
+function shipEvidenceMarkup(v){return v.ship_status==='출고완료'&&shipMissingEvidence(v)?' <span class="badge bg-gray" title="출고완료로 기록됐지만 선적서류가 연결되지 않았습니다">증빙없음</span>':'';}
 function refreshInvoiceStatusControls(id){
   const inv=_invoices.find(i=>i.id===id);if(!inv)return;
   const pending=_invoiceStatusPending.has(id);
@@ -1140,7 +1280,12 @@ function refreshInvoiceStatusControls(id){
   if(pay){pay.innerHTML=invoicePaymentMarkup(inv,itemsRev(getInvItems(id)));pay.setAttribute('aria-busy',String(pending));}
   const ship=document.getElementById('inv-ship-'+id);
   // 취소 주문은 출고 칸이 선택 상자가 아니라 '취소' 표시다.
-  if(ship&&ship.tagName==='SELECT'){ship.value=inv.ship_status||'준비중';ship.className='ss s'+ship.value.replace(/\s/g,'');ship.disabled=pending;}
+  if(ship&&ship.tagName==='SELECT'){ship.value=inv.ship_status||'준비중';ship.className=shipClass(ship.value);ship.disabled=pending;}
+  updateShipEvidence(id);
+}
+function updateShipEvidence(id){
+  const el=document.getElementById('inv-ship-ev-'+id),inv=_invoices.find(i=>i.id===id);
+  if(el&&inv)el.innerHTML=shipEvidenceMarkup(inv);
 }
 function refreshInvoiceStatusList(){
   if(!document.getElementById('nav-invoices')?.classList.contains('active'))return;
@@ -1162,6 +1307,7 @@ async function togglePayStatus(id){
   const inv=_invoices.find(i=>i.id===id);
   if(!inv){toast('주문을 확인할 수 없습니다. 목록을 새로고침해주세요.');return;}
   if(inv.status==='Closed'){toast('무상 종결 주문입니다. 상태를 바꾸려면 변경 요청 화면에서 미입금으로 되돌려 주세요.');return;}
+  if(inv.status==='Provisional'){toast('가발주입니다. 발주가 확정되면 변경 요청 화면에서 미입금(Ordered)으로 바꾼 뒤 입금을 처리해 주세요.');return;}
   if(inv.status==='Paid'){
     if(!confirm('입금 완료를 취소하시겠습니까?'))return;
     return saveInvoiceStatus(id,{status:'Ordered',pay_date:null},'미입금 상태');
@@ -1187,7 +1333,7 @@ async function updInvSt(id,val,el){
 }
 async function updShipSt(id,val,el){
   refreshInvoiceStatusControls(id);
-  if(!['준비중','출고완료'].includes(val)){toast('출고 상태를 다시 선택해주세요.');return;}
+  if(!shipStatuses().includes(val)){toast('출고 상태를 다시 선택해주세요.');return;}
   const inv=_invoices.find(i=>i.id===id);
   if(inv&&(inv.ship_status||'준비중')===val)return;
   return saveInvoiceStatus(id,{ship_status:val},'출고: '+val);
@@ -1336,7 +1482,7 @@ function viewInv(id){
   const focSub=[focQty>0?`${fmtN(focQty)}개`:'',manualFoc?`수기 FOC ${fmt(manualFoc)} 포함`:'',otherFree>0?`GWP·Sample ${fmt(otherFree)} 별도`:''].filter(Boolean).join(' · ');
   document.getElementById('view-inv-no').textContent=v.no;
   document.getElementById('view-inv-status').innerHTML=statusBadge(v.status);
-  document.getElementById('view-inv-ship').innerHTML=shipBadge(v.ship_status||'준비중');
+  document.getElementById('view-inv-ship').innerHTML=shipBadge(v.ship_status||'준비중',shipMissingEvidence(v));
   document.getElementById('view-inv-meta').innerHTML=`
     <div class="kpi"><div class="lbl">거래처</div><div class="val" style="font-size:13px">${v.customer}</div></div>
     <div class="kpi"><div class="lbl">담당자</div><div class="val" style="font-size:13px">${v.mgr||'-'}</div></div>
@@ -1401,7 +1547,8 @@ async function saveInv(){
   const editId=_editInv?.id??null;
   const isNew=editId===null;
   // 입금완료·출고완료는 증빙 링크를 받는 목록의 상태 요청으로만 접수한다(서버도 증빙 없이 거절).
-  if(isNew&&(['Paid','Closed'].includes(payload.status)||payload.ship_status==='출고완료')){alert('새 주문은 미입금·준비중으로 등록한 뒤, 인보이스 목록의 입금·출고 칸에서 증빙과 함께 요청해 주세요.');return;}
+  if(isNew&&(['Paid','Closed'].includes(payload.status)||payload.ship_status!=='준비중')){alert('새 주문은 미입금·준비중으로 등록한 뒤, 인보이스 목록의 입금·출고 칸에서 증빙과 함께 요청해 주세요.');return;}
+  if(payload.status==='Provisional'&&(payload.pay_date||payload.ship_date||payload.ship_status!=='준비중')){alert('가발주에는 입금일·출고일을 넣지 않고 출고 상태는 준비중으로 둡니다. 발주가 확정되면 미입금(Ordered)으로 바꾼 뒤 입력해 주세요.');return;}
   const settle=isNew||!globalThis.RequestEditor?[]:RequestEditor.settlementNeeds({operations:[{action:'invoice',id:editId,before:{invoice:_editInv},invoice:payload}]}).filter(n=>!hasDriveEvidence(n.invoiceId,n.type));
   if(settle.length){alert(`${settle.map(n=>n.label).join('·')}는 인보이스 목록의 입금·출고 칸에서 ${settle.map(n=>n.type).join('·')} 링크와 함께 요청해 주세요.`);return;}
   let documents=[];
@@ -1660,6 +1807,7 @@ function openRawManual(){
         <div class="fg"><label>입금일</label><input id="rm-pdate" type="date"/></div>
         <div class="fg"><label>출고일</label><input id="rm-sdate" type="date"/></div>
       </div>
+      <label style="display:flex;align-items:center;gap:6px;font-size:12px;margin-bottom:10px"><input type="checkbox" id="rm-provisional"/> 가발주로 등록 (확정 전 주문 · 매출·미수 집계 제외, 입금일·출고일 비움)</label>
       ${rawNoteRow('')}
       ${newDocsBlock('rm')}
       <div class="xg-wrap">
@@ -1877,6 +2025,15 @@ function xgKeydownGlobal(e){
   }
 }
 
+// 공급가 = (거래처 기준 소비자가가 있으면 그 값, 없으면 RSP 판매가) × 거래처 공급률
+function customerSupplyPrice(custObj,barcode,prod){
+  return CustomerPrices.supplyPrice({customer:custObj,product:prod,barcode,rows:_customerRetailPrices});
+}
+function supplyRateLabel(r){
+  if(!r?.rate)return '';
+  return r.source==='customer'?`(${r.rate}% · 거래처 기준가)`:`(${r.rate}%)`;
+}
+
 function xgParseBarcode(tr){
   const bc=tr.querySelector('[data-col="0"] input')?.value.trim();
   const nameEl=tr.querySelector('[data-col="1"] input');
@@ -1886,14 +2043,17 @@ function xgParseBarcode(tr){
   const prod=(_products||[]).find(p=>String(p.barcode||'').trim()===bc);
   if(prod){
     if(nameEl){nameEl.value=prod.name;nameEl.readOnly=true;nameEl.style.color='var(--text)';}
-    if(retailEl)retailEl.textContent=prod.price?fmt(prod.price):'-';
     const cust=document.getElementById('rm-cust')?.value;
     const custObj=(_customers||[]).find(c=>c.name===cust);
-    const rate=parseFloat(custObj?.supply_rate)||null;
+    const supply=customerSupplyPrice(custObj,bc,prod);
+    if(retailEl){
+      retailEl.textContent=supply.retail?fmt(supply.retail):'-';
+      retailEl.title=supply.source==='customer'?`거래처 기준 소비자가 (RSP ${fmt(supply.rsp)})`:'';
+    }
     if(priceEl){
-      priceEl.value=rate&&prod.price?Math.round(prod.price*(rate/100)):'';
+      priceEl.value=supply.price!==null?supply.price:'';
       const rateSpan=priceEl.closest('td')?.querySelector('.xg-rate');
-      if(rateSpan)rateSpan.textContent=rate?`(${rate}%)`:'';
+      if(rateSpan)rateSpan.textContent=supplyRateLabel(supply);
     }
   } else {
     if(nameEl){nameEl.value='';nameEl.readOnly=false;nameEl.placeholder='미매핑 — 직접 입력';nameEl.style.color='var(--red)';}
@@ -2043,15 +2203,15 @@ function rmParseBarcode(input){
     nameInput.value=prod.name;
     nameInput.style.color='var(--text1)';
     nameInput.setAttribute('readonly','');
-    // 판매가 표시
-    if(retailEl)retailEl.textContent=prod.price?fmt(prod.price):'-';
-    // 공급률 적용
+    // 공급률 적용 (거래처 기준 소비자가 우선)
     const cust=document.getElementById('rm-cust')?.value;
     const custObj=(_customers||[]).find(c=>c.name===cust);
-    const supplyRate=custObj?.supply_rate||null;
-    if(supplyRate&&prod.price){
-      supplyInput.value=Math.round(prod.price*supplyRate/100);
-      if(rateEl)rateEl.textContent=`(${supplyRate}%)`;
+    const supply=customerSupplyPrice(custObj,barcode,prod);
+    // 판매가 표시
+    if(retailEl)retailEl.textContent=supply.retail?fmt(supply.retail):'-';
+    if(supply.price!==null){
+      supplyInput.value=supply.price;
+      if(rateEl)rateEl.textContent=supplyRateLabel(supply);
     } else if(prod.price){
       supplyInput.value=prod.price;
       if(rateEl)rateEl.textContent='';
@@ -2103,6 +2263,7 @@ async function saveRawManual(){
     const inv=_invoices.find(i=>i.id===editId);
     const c=custByName(cust);
     if(!inv){toast('수정할 주문을 찾을 수 없습니다. 목록을 다시 불러와 주세요.');return;}
+    if(inv.status==='Provisional'&&(pdate||sdate)){toast('가발주에는 입금일·출고일을 넣지 않습니다. 발주가 확정되면 먼저 미입금(Ordered)으로 바꿔 주세요.');return;}
     const saved=await persistRawInvoice(editId,{...inv,customer:cust,mgr:cust===inv.customer?inv.mgr:(c?.mgr||''),order_date:odate,pay_date:pdate,ship_date:sdate,note:appendNote(inv.note,note)},items);
     if(!saved)return;
     window._editRawInvId=null;
@@ -2116,17 +2277,20 @@ async function saveRawManual(){
     const ym=odate.replace(/-/g,'');
     let invNo=`${code}_${ym}`;
     if(_invoices.find(i=>i.no===invNo)){let n=2;while(_invoices.find(i=>i.no===`${invNo}_${n}`))n++;invNo=`${invNo}_${n}`;}
+    const provisional=!!document.getElementById('rm-provisional')?.checked;
+    if(provisional&&(pdate||sdate)){toast('가발주에는 입금일·출고일을 넣지 않습니다. 날짜를 비우거나 가발주 체크를 해제해 주세요.');return;}
     let documents;
     try{documents=readNewDocs('rm');}catch(error){toast(error.message);return;}
-    window._pendingRaw={cust,c,invNo,odate,pdate,sdate,note,items,documents};
+    window._pendingRaw={cust,c,invNo,odate,pdate,sdate,note,items,documents,provisional};
     _showRawConfirmModal();
   }
 }
 
 function _showRawConfirmModal(){
-  const {cust,invNo,odate,note,items,documents=[]}=window._pendingRaw;
+  const {cust,invNo,odate,note,items,documents=[],provisional}=window._pendingRaw;
   const noteEl=document.getElementById('raw-confirm-note');
-  if(noteEl){noteEl.textContent=note?'비고: '+note:'';noteEl.hidden=!note;}
+  const noteText=[provisional?'가발주로 등록합니다 (매출·미수 집계 제외)':'',note?'비고: '+note:''].filter(Boolean).join(' · ');
+  if(noteEl){noteEl.textContent=noteText;noteEl.hidden=!noteText;}
   const docsEl=document.getElementById('raw-confirm-docs');
   if(docsEl){docsEl.textContent=documents.length?`Drive 증빙 ${documents.length}개: `+documents.map(d=>`${d.type} · ${d.name}`).join(', '):'';docsEl.hidden=!documents.length;}
   const amounts=InvoiceAmounts.previewAmounts(items.map(it=>({...it,sales_type:it.salesType,ship_mode:it.shipMode??null})),window._editRawInvId?window._editRawBefore?.items||[]:[]);
@@ -2153,12 +2317,12 @@ function _showRawConfirmModal(){
 
 async function confirmRawSave(){
   if(_savingRaw||_savingRawUpload)return;
-  const {cust,c,invNo,odate,pdate,sdate,note,items,documents}=window._pendingRaw||{};
+  const {cust,c,invNo,odate,pdate,sdate,note,items,documents,provisional}=window._pendingRaw||{};
   if(!invNo)return;
   const saved=await persistRawInvoice(null,{
     no:invNo,customer:cust,mgr:c?.mgr||'',
     order_date:odate,pay_date:pdate,ship_date:sdate,
-    status:'Ordered',ship_status:'준비중',foc:0,note:note||''
+    status:provisional?'Provisional':'Ordered',ship_status:'준비중',foc:0,note:note||''
   },items,{documents});
   if(!saved)return;
   cm('m-raw-confirm');
@@ -2236,6 +2400,53 @@ function _matchCust(name){
   return{matched:best,score,exact:false};
 }
 
+// 과거 기록 복원: 이 날짜 이전 발주(합류 전 유실 기록)만 엑셀 단가를 그대로 제출할 수 있다.
+// 이후 주문은 항상 기준가 × 공급률 계산가로 저장된다.
+const RAW_HISTORY_PRICE_CUTOFF='2026-09-01';
+function rawHistoryPriceEligible(groups){
+  return Array.isArray(groups)&&groups.length>0&&groups.every(g=>/^\d{4}-\d{2}-\d{2}$/.test(g?.orderDate||'')&&g.orderDate<RAW_HISTORY_PRICE_CUTOFF);
+}
+// 단가 알림 줄을 엑셀 단가(on) 또는 계산가(off)로 맞춘다. 제출을 시작한 업로드는 바꾸지 않는다.
+function applyRawHistoryPrice(groups,on){
+  if(on&&!rawHistoryPriceEligible(groups))return false;
+  if((groups||[]).some(g=>g._saveInvoice))return false;
+  groups.forEach(g=>g.items.forEach(it=>{if(it._priceAlert)it.price=on?it._excelPrice:it._calcPrice;}));
+  window._rawKeepExcelPrice=!!on;
+  return true;
+}
+function setRawKeepExcelPrice(on){
+  if(_savingRawUpload){toast('업로드 저장이 끝날 때까지 기다려 주세요.');return;}
+  const groups=window._rawUploadData||[];
+  if(groups.some(g=>g._saveInvoice)){toast('이미 제출을 시작한 업로드는 단가 방식을 바꿀 수 없습니다.');_showRawPreviewModal();return;}
+  if(on&&!rawHistoryPriceEligible(groups)){toast(`발주일이 ${RAW_HISTORY_PRICE_CUTOFF} 이전인 주문만 엑셀 단가를 유지할 수 있습니다.`);_showRawPreviewModal();return;}
+  applyRawHistoryPrice(groups,on);
+  _showRawPreviewModal();
+}
+function rawHistoryPriceReasonPrefix(groups){
+  const lines=[];let diff=0;
+  groups.forEach(g=>g.items.forEach(it=>{if(it._priceAlert){lines.push(it);if(it.salesType==='Paid')diff+=it.qty*(it._excelPrice-it._calcPrice);}}));
+  const sign=diff>0?'+':diff<0?'−':'';
+  return `[과거 기록 복원 · 엑셀 단가 유지] 발주일 ${RAW_HISTORY_PRICE_CUTOFF} 이전 주문 ${groups.length}건 · 계산가와 다른 단가 ${lines.length}줄 · Paid 차이 ${sign}${Math.abs(diff).toLocaleString('ko-KR')}원(계산가 대비)`;
+}
+// RAW 파일의 담당자 칸: 오타로 새 이름이 생기지 않게 기존 주문·거래처에 쓰인 담당자만 받는다.
+function rawKnownManagers(){
+  return new Set([...(_invoices||[]),...(_customers||[])].map(r=>String(r?.mgr??'').trim()).filter(Boolean));
+}
+// 담당자는 주문 당시 담당으로 남긴다. 거래처 현재 담당자와 다른 이름은 기준일 이전 과거 기록에만 쓴다.
+function rawUploadManagerIssue(mgr,orderDate,customerMgr){
+  if(!mgr)return '';
+  if(!rawKnownManagers().has(mgr))return `담당자 '${mgr}'는 기존 주문·거래처에 없는 이름입니다. 철자를 확인해 주세요.`;
+  if(mgr!==String(customerMgr??'').trim()&&!(orderDate&&orderDate<RAW_HISTORY_PRICE_CUTOFF))return `거래처 담당자와 다른 담당자는 발주일 ${RAW_HISTORY_PRICE_CUTOFF} 이전 과거 기록에만 지정할 수 있습니다.`;
+  return '';
+}
+// 업로드 미리보기의 Drive 증빙 칸. 증빙은 주문 하나에 붙으므로 주문 1건짜리 업로드에서만 받는다.
+function renderRawUploadDocs(groups){
+  const el=document.getElementById('raw-preview-docs');if(!el)return;
+  el.innerHTML=groups.length===1
+    ?newDocsBlock('ru')
+    :`<div style="margin:8px 0;font-size:11px;color:var(--text2)">Drive 증빙은 주문 1건짜리 업로드에서만 함께 보낼 수 있습니다. 여러 주문은 승인 후 인보이스 목록에서 주문별로 연결해 주세요.</div>`;
+}
+
 function handleRawUpload(input){
   if(_savingRawUpload){toast('업로드 저장이 끝날 때까지 기다려 주세요.');return;}
   if(window._rawUploadData?.length){toast('기존 업로드를 이어서 처리하거나 미리보기에서 비운 뒤 새 파일을 선택해 주세요.');return;}
@@ -2258,11 +2469,12 @@ function handleRawUpload(input){
 
       const colMap={};
       const issues=[];
-      const labels={barcode:'바코드',qty:'수량',price:'단가',customer:'거래처',orderDate:'발주일',payDate:'입금일',shipDate:'출고일',product:'제품명',salesType:'유형',shipMode:'운송방식',note:'비고'};
+      const labels={barcode:'바코드',qty:'수량',price:'단가',customer:'거래처',orderDate:'발주일',payDate:'입금일',shipDate:'출고일',product:'제품명',salesType:'유형',shipMode:'운송방식',note:'비고',mgr:'담당자'};
       Object.keys(rows[0]).forEach(k=>{
         const kl=k.toLowerCase().replace(/[\s_\-*\n()]/g,'');
         let field;
         if(isShipModeHeader(kl))field='shipMode';
+        else if(kl==='담당자'||kl==='담당'||kl==='mgr'||kl==='manager')field='mgr';
         else if(kl.includes('거래처')||kl.includes('customer'))field='customer';
         else if(kl.includes('발주일')||kl.includes('orderdate'))field='orderDate';
         else if(kl.includes('barcode')||kl.includes('바코드'))field='barcode';
@@ -2286,9 +2498,9 @@ function handleRawUpload(input){
       if(!fixedCust){toast('거래처를 먼저 선택해주세요.');om('m-raw-upload');return;}
       const fixedCustObj=(_customers||[]).find(c=>c.name===fixedCust);
 
-      // 바코드 → 판매가 매핑
+      // 바코드 → 제품 매핑
       const barcodeMap={};
-      (_products||[]).forEach(p=>{if(p.barcode)barcodeMap[String(p.barcode).trim()]={name:p.name,price:p.price||0};});
+      (_products||[]).forEach(p=>{if(p.barcode)barcodeMap[String(p.barcode).trim()]=p;});
 
       const invMap={};
       let unmappedBarcode=0;
@@ -2312,10 +2524,11 @@ function handleRawUpload(input){
         const prod=barcodeMap[barcode];
         const mappedName=prod?prod.name:(colMap.product?String(row[colMap.product]||'').trim():'');
 
-        // 공급가 계산: 판매가 × 공급률
-        const supplyRate=fixedCustObj?.supply_rate||null;
-        const retailPrice=prod?.price||0;
-        const calcPrice=supplyRate&&retailPrice?Math.round(retailPrice*supplyRate/100):null;
+        // 공급가 계산: (거래처 기준 소비자가 또는 RSP 판매가) × 공급률
+        const supply=customerSupplyPrice(fixedCustObj,barcode,prod||null);
+        const supplyRate=supply.rate;
+        const retailPrice=supply.retail;
+        const calcPrice=supply.price;
         const qty=parseRawUploadNumber(row[colMap.qty]);
         if(qty===null)error('수량을 올바른 숫자로 입력해 주세요. (예: 1,000 또는 2.5)');
         const rawPrice=colMap.price?row[colMap.price]:'';
@@ -2330,16 +2543,24 @@ function handleRawUpload(input){
 
         const key=`${fixedCust}|${odate}`;
         if(!invMap[key])invMap[key]={rawCustomer:fixedCust,customer:fixedCust,custExact:true,orderDate:odate,
-          payDate:'',shipDate:'',notes:[],items:[]};
+          payDate:'',shipDate:'',mgr:'',notes:[],items:[]};
         const g=invMap[key];
         for(const field of ['payDate','shipDate']){
           if(g[field]&&dates[field]&&g[field]!==dates[field])error(`같은 발주일(${odate}) 주문의 ${labels[field]}이 다릅니다. ${g[field]} / ${dates[field]} 값을 확인해 주세요.`);
           else if(dates[field])g[field]=dates[field];
         }
+        const rowMgr=colMap.mgr?String(row[colMap.mgr]??'').trim():'';
+        if(rowMgr){
+          const mgrIssue=rawUploadManagerIssue(rowMgr,odate,fixedCustObj?.mgr);
+          if(mgrIssue)error(mgrIssue);
+          else if(g.mgr&&g.mgr!==rowMgr)error(`같은 발주일(${odate}) 주문의 담당자가 다릅니다. ${g.mgr} / ${rowMgr} 값을 확인해 주세요.`);
+          else g.mgr=rowMgr;
+        }
         if(issues.length!==before)return;
 
-        if(calcPrice!==null&&excelPrice>0&&excelPrice!==calcPrice){
-          priceAlerts.push({barcode,name:mappedName,customer:fixedCust,excelPrice,calcPrice,retailPrice,supplyRate});
+        const priceAlert=calcPrice!==null&&excelPrice>0&&excelPrice!==calcPrice;
+        if(priceAlert){
+          priceAlerts.push({barcode,name:mappedName,customer:fixedCust,excelPrice,calcPrice,retailPrice,supplyRate,basis:supply.source,rsp:supply.rsp});
         }
 
         // 같은 주문으로 묶인 행의 비고는 중복을 빼고 순서대로 이어 붙입니다.
@@ -2352,7 +2573,7 @@ function handleRawUpload(input){
           qty,
           price:finalPrice,
           shipMode,
-          _mapped:!!prod,_calcPrice:calcPrice,_excelPrice:excelPrice,_supplyRate:supplyRate
+          _mapped:!!prod,_calcPrice:calcPrice,_excelPrice:excelPrice,_supplyRate:supplyRate,_priceBasis:supply.source,_priceAlert:priceAlert
         });
       });
 
@@ -2360,6 +2581,8 @@ function handleRawUpload(input){
       if(!Object.keys(invMap).length){showRawUploadIssues([{message:'입력된 품목이 없습니다.'}]);return;}
       window._rawUploadData=Object.values(invMap);
       window._rawPriceAlerts=priceAlerts;
+      window._rawKeepExcelPrice=false;
+      window._rawDocsFresh=true;
       _showRawPreviewModal(unmappedBarcode);
     }catch(err){showRawUploadIssues([{message:'파일을 읽을 수 없습니다. 파일 형식과 내용을 확인해 주세요.'}]);}
   };
@@ -2411,6 +2634,7 @@ function _showRawPreviewModal(unmappedBarcode){
       ${custHtml}
       <span class="badge bg-gray" style="cursor:pointer" onclick="_showRawGroupItems(${gi})">${g.orderDate||'-'}</span>
       <span style="color:var(--text2);cursor:pointer" onclick="_showRawGroupItems(${gi})">${g.items.length}개 품목</span>
+      ${g.mgr?`<span class="badge bg-gray" title="RAW 파일의 담당자 칸">담당 ${esc(g.mgr)}</span>`:''}
       ${g.notes?.length?`<span style="font-size:10px;color:var(--text2);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(g.notes.join(' / '))}">📝 ${esc(g.notes.join(' / '))}</span>`:''}
       <span style="color:var(--purple-dark);font-weight:600">${fmt(paid)}</span>
       ${foc?`<span style="color:var(--red);font-size:10px">FOC ${foc}개</span>`:''}
@@ -2428,14 +2652,22 @@ function _showRawPreviewModal(unmappedBarcode){
   const priceWarnEl=document.getElementById('raw-price-warn');
   if(priceWarnEl){
     if(priceAlerts.length){
+      const keep=!!window._rawKeepExcelPrice,eligible=rawHistoryPriceEligible(groups),locked=groups.some(g=>g._saveInvoice);
+      const historyHtml=eligible
+        ?`<label style="display:flex;gap:6px;align-items:flex-start;margin:8px 0;font-size:11px;padding:8px 10px;border:1px solid var(--orange,#f59e0b);border-radius:var(--radius);background:var(--bg2)">
+            <input type="checkbox" id="raw-keep-excel-price" ${keep?'checked':''} ${locked||_savingRawUpload?'disabled':''} onchange="setRawKeepExcelPrice(this.checked)">
+            <span><strong>과거 기록 복원: 엑셀 단가 유지</strong><br>모든 주문의 발주일이 ${RAW_HISTORY_PRICE_CUTOFF} 이전이라 선택할 수 있습니다. 당시 계약 단가로 유실 기록을 채울 때만 쓰고, 제출 사유에 증빙(세금계산서·입금·거래명세서)을 적어 주세요. 사유 앞에 예외 표시가 자동으로 붙습니다.</span>
+          </label>`
+        :`<div style="margin:8px 0;font-size:11px;color:var(--text2)">발주일이 ${RAW_HISTORY_PRICE_CUTOFF} 이후인 주문이 있어 계산가로만 제출됩니다.</div>`;
       priceWarnEl.innerHTML=`
-        <div class="sdiv" style="margin-top:12px;color:var(--orange,#f59e0b)">⚠ 단가 불일치 ${priceAlerts.length}건 — 공급률 기준 계산가로 자동 적용됩니다. 다른 경우 확인해주세요.</div>
+        <div class="sdiv" style="margin-top:12px;color:var(--orange,#f59e0b)">⚠ 단가 불일치 ${priceAlerts.length}건 — ${keep?'<strong>엑셀 단가 그대로 제출됩니다(과거 기록 복원).</strong>':'기준가 × 공급률 계산가로 자동 적용됩니다. 거래처 계약 가격표와 다르면 거래처 관리에서 기준 소비자가를 등록해 주세요.'}</div>
+        ${historyHtml}
         <div style="max-height:140px;overflow-y:auto;border:0.5px solid var(--orange,#f59e0b);border-radius:var(--radius);font-size:11px">
           <table style="width:100%;border-collapse:collapse">
             <thead><tr style="background:var(--bg3)">
               <th style="padding:5px 8px;text-align:left">제품명</th>
               <th style="padding:5px 8px;text-align:left">거래처</th>
-              <th style="padding:5px 8px;text-align:right">판매가</th>
+              <th style="padding:5px 8px;text-align:right">기준가</th>
               <th style="padding:5px 8px;text-align:right">공급률</th>
               <th style="padding:5px 8px;text-align:right;color:var(--green)">계산 공급가</th>
               <th style="padding:5px 8px;text-align:right;color:var(--red)">엑셀 입력가</th>
@@ -2443,7 +2675,7 @@ function _showRawPreviewModal(unmappedBarcode){
             <tbody>${priceAlerts.map(a=>`<tr style="border-top:0.5px solid var(--border)">
               <td style="padding:5px 8px">${esc(a.name)}</td>
               <td style="padding:5px 8px;color:var(--text2)">${esc(a.customer)}</td>
-              <td style="padding:5px 8px;text-align:right">${fmt(a.retailPrice)}</td>
+              <td style="padding:5px 8px;text-align:right" title="${a.basis==='customer'?'거래처 기준 소비자가 (RSP '+fmt(a.rsp)+')':'RSP 판매가'}">${fmt(a.retailPrice)}${a.basis==='customer'?' <span style="font-size:10px;color:var(--text3)">거래처</span>':''}</td>
               <td style="padding:5px 8px;text-align:right">${a.supplyRate}%</td>
               <td style="padding:5px 8px;text-align:right;color:var(--green);font-weight:600">${fmt(a.calcPrice)}</td>
               <td style="padding:5px 8px;text-align:right;color:var(--red)">${fmt(a.excelPrice)}</td>
@@ -2455,6 +2687,8 @@ function _showRawPreviewModal(unmappedBarcode){
     }
   }
 
+  // 증빙 입력 줄은 새 파일을 불러올 때만 다시 그린다(단가 방식 전환 등으로 입력이 지워지지 않게).
+  if(window._rawDocsFresh){renderRawUploadDocs(groups);window._rawDocsFresh=false;}
   renderRawUploadStatus();
   om('m-raw-preview');
 }
@@ -2547,7 +2781,8 @@ function showRawUploadIssues(issues){
 function discardRawUpload(){
   if(_savingRawUpload){toast('업로드 저장이 끝날 때까지 기다려 주세요.');return;}
   if(!confirm('이 창의 업로드 내역을 비울까요? 이미 제출한 요청은 취소되지 않습니다. 변경 요청 목록에서 접수 여부를 확인하고 중복 제출하지 마세요.'))return;
-  window._rawUploadData=null;window._rawPriceAlerts=[];
+  window._rawUploadData=null;window._rawPriceAlerts=[];window._rawKeepExcelPrice=false;
+  const docs=document.getElementById('raw-preview-docs');if(docs)docs.innerHTML='';
   cm('m-raw-preview');
 }
 
@@ -2556,6 +2791,15 @@ async function confirmRawUpload(){
   const groups=window._rawUploadData;if(!groups?.length)return;
   const pending=groups.filter(g=>!['requested','approved','rejected'].includes(g._saveStatus));if(!pending.length)return;
   if(pending.some(g=>!g.customer||!g.items?.length)){toast('모든 주문의 거래처와 품목을 확인해 주세요.');return;}
+  // 엑셀 단가 유지는 전체 업로드가 기준일 이전일 때만, 그리고 단가가 표시된 그대로일 때만 제출한다.
+  const keepExcel=!!window._rawKeepExcelPrice;
+  const priceOk=groups.every(g=>g.items.every(it=>!it._priceAlert||it.price===(keepExcel?it._excelPrice:it._calcPrice)));
+  if((keepExcel&&!rawHistoryPriceEligible(groups))||!priceOk){toast(`단가 방식을 확인할 수 없습니다. 발주일 ${RAW_HISTORY_PRICE_CUTOFF} 이전 주문만 엑셀 단가를 유지할 수 있습니다. 파일을 다시 불러와 주세요.`);return;}
+  const mgrIssue=pending.map(g=>rawUploadManagerIssue(g.mgr,g.orderDate,custByName(g.customer)?.mgr)).find(Boolean);
+  if(mgrIssue){toast(mgrIssue+' 파일을 고쳐 다시 불러와 주세요.');return;}
+  let documents;
+  try{documents=readNewDocs('ru');}catch(error){toast(error.message);return;}
+  if(documents.length&&(groups.length!==1||pending.length!==1)){toast('Drive 증빙은 주문 1건짜리 업로드에서만 함께 보낼 수 있습니다.');return;}
   _savingRawUpload=true;
   const controls=[...document.querySelectorAll('#m-raw-preview button,#m-raw-preview select')],states=controls.map(el=>({el,disabled:el.disabled}));
   controls.forEach(el=>el.disabled=true);
@@ -2568,13 +2812,16 @@ async function confirmRawUpload(){
         const baseNo=`${code}_${ym}`;
         const used=new Set([..._invoices.map(i=>i.no),...groups.map(x=>x._saveInvoice?.no)]);
         let no=baseNo,n=2;while(used.has(no))no=`${baseNo}_${n++}`;
-        g._saveInvoice={no,customer:g.customer,mgr:c?.mgr||'',order_date:odate,pay_date:g.payDate||null,ship_date:g.shipDate||null,status:'Ordered',ship_status:'준비중',foc:0,note:(g.notes||[]).join(' / ')};
+        g._saveInvoice={no,customer:g.customer,mgr:g.mgr||c?.mgr||'',order_date:odate,pay_date:g.payDate||null,ship_date:g.shipDate||null,status:'Ordered',ship_status:'준비중',foc:0,note:(g.notes||[]).join(' / ')};
       }
-      operations.push({...await invoiceChange(null,g._saveInvoice,g.items.map(it=>({name:it.name||it.barcode,barcode:it.barcode,sales_type:it.salesType||'Paid',qty:it.qty,price:it.price,ship_mode:it.shipMode??null}))),auto_number:true});
+      const operation={...await invoiceChange(null,g._saveInvoice,g.items.map(it=>({name:it.name||it.barcode,barcode:it.barcode,sales_type:it.salesType||'Paid',qty:it.qty,price:it.price,ship_mode:it.shipMode??null}))),auto_number:true};
+      // 새 주문의 증빙은 같은 작업에 실어 보내고, 서버가 승인 때 확정된 주문에 연결한다.
+      if(documents.length)operation.documents=documents;
+      operations.push(operation);
       g._saveStatus='saving';g._saveError='';
     }
     renderRawUploadStatus(groups);
-    const result=await changeRequests.submit(operations);
+    const result=await changeRequests.submit(operations,keepExcel?{reasonPrefix:rawHistoryPriceReasonPrefix(groups)}:{});
     for(const g of pending){g._saveStatus=result?(result.status==='pending'?'requested':result.status):'pending';if(result)g._requestId=result.id;}
     if(result)toast(ChangeRequests.message(result));
   }catch(error){for(const g of pending){g._saveStatus=/^[0-9A-Z]{5}$/.test(error.code||'')?'failed':'unknown';g._saveError=error?.message||String(error);}toast('요청 실패 또는 확인 필요. 입력과 요청 번호를 유지했습니다. 변경 요청 목록을 확인해 주세요.');}
@@ -2635,11 +2882,12 @@ function openSupplyMonthly(){
 }
 function renderMonthly(){
   document.getElementById('topbar-actions').innerHTML='';
-  const custs=_invoices.map(i=>i.customer).filter((v,i,a)=>a.indexOf(v)===i).sort((a,b)=>a.localeCompare(b,'ko'));
+  const regional=regionInvoices();
+  const custs=regional.map(i=>i.customer).filter((v,i,a)=>a.indexOf(v)===i).sort((a,b)=>a.localeCompare(b,'ko'));
   document.getElementById('content').innerHTML=`
   <div class="fb">
     <select id="fm-c" onchange="buildMonthly()"><option value="">전체 거래처</option>${custs.map(c=>`<option>${c}</option>`).join('')}</select>
-    <select id="fm-y" onchange="buildMonthly()">${[...new Set([today().slice(0,4),..._invoices.map(i=>(i.order_date||'').slice(0,4)).filter(y=>/^\d{4}$/.test(y))])].sort().reverse().map(y=>`<option>${y}</option>`).join('')}</select>
+    <select id="fm-y" onchange="buildMonthly()">${[...new Set([today().slice(0,4),...regional.map(i=>(i.order_date||'').slice(0,4)).filter(y=>/^\d{4}$/.test(y))])].sort().reverse().map(y=>`<option>${y}</option>`).join('')}</select>
     <select id="fm-t" onchange="buildMonthly()"><option value="revenue">매출 등록금액</option><option value="supply">공급가액 집계분</option><option value="pending">세금 기준 확인 필요</option><option value="foc">FOC</option></select>
   </div>
   <div id="monthly-content"></div>`;
@@ -2655,7 +2903,7 @@ function buildMonthly(){
   const yr=(document.getElementById('fm-y')||{value:'2026'}).value;
   const tf=(document.getElementById('fm-t')||{value:'revenue'}).value;
   const months=Array.from({length:12},(_,i)=>String(i+1).padStart(2,'0'));
-  const summary=DashboardModel.summarizeSupply(_invoices,_items,{start:yr+'-01-01',end:yr+'-12-31',customer:cf},_customers);
+  const summary=DashboardModel.summarizeSupply(regionInvoices(),_items,{start:yr+'-01-01',end:yr+'-12-31',customer:cf},_customers);
   const invs=summary.rows.map(r=>r.invoice);
   const amountsById=new Map(summary.rows.map(r=>[r.invoice.id,r]));
   const custList=cf?[cf]:[...new Set(invs.map(i=>i.customer))];
@@ -2723,7 +2971,7 @@ function renderForecast(){
 
   // LOST 품목 집계 (바코드 기준)
   const lostMap={};
-  _invoices.forEach(inv=>{
+  _invoices.filter(v=>v.status!=='Provisional').forEach(inv=>{
     getInvItems(inv.id).filter(i=>i.sales_type==='Lost').forEach(it=>{
       const key=it.barcode||it.name;
       if(!lostMap[key])lostMap[key]={name:it.name,barcode:it.barcode||'',lostQty:0,lostAmt:0,orders:[]};
@@ -2881,6 +3129,9 @@ function renderStockTable(){
 function renderTax(){
   document.getElementById('topbar-actions').innerHTML='<button class="btn btn-green" onclick="exportTax()"><i class="ti ti-file-spreadsheet"></i> Excel 다운로드</button>';
   const summary=DashboardModel.summarizeTax(_invoices,_items,DashboardModel.allTimePeriod(_invoices,today()),_customers,_taxRecords);
+  const ledgerRows=(typeof _taxLedgerState!=='undefined'&&Array.isArray(_taxLedgerState.rows))?_taxLedgerState.rows:[];
+  window._taxIssued=TaxIssuance.attach(summary.taxRows,ledgerRows,_purchaseConfirmations||[]);
+  summary.taxRows=window._taxIssued.rows;
   window._taxSummary=summary;
   const months=[...new Set(summary.taxRows.map(r=>r.month))].sort();
   const years=[...new Set(months.map(m=>m.slice(0,4)))].sort().reverse();
@@ -2888,7 +3139,7 @@ function renderTax(){
   const year=period&&!period.allTime&&period.start.slice(0,4)===period.end.slice(0,4)?period.start.slice(0,4):today().slice(0,4);
   document.getElementById('content').innerHTML=`
   <div id="tax-kpis" class="kpi-grid" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr));margin-bottom:12px"></div>
-  <p class="dash-basis">발주일 기준 주문 집계 · 취소 주문 제외. 실제 발행 세금계산서 원장 합계가 아닙니다. 등록금액은 세금 기준 확인 필요 금액을 포함합니다. 부가세 포함·별도가 확인되지 않은 주문에 세액을 임의로 더하지 않습니다.</p>
+  <p class="dash-basis">발주일 기준 주문 집계 · 취소 주문 제외. 출고월이 발주월과 다르면 출고월 칸에 노란 표시로 보여 줍니다(세금계산서는 보통 출고월에 발행). 실제 발행 세금계산서 원장 합계가 아닙니다. 등록금액은 세금 기준 확인 필요 금액을 포함합니다. 부가세 포함·별도가 확인되지 않은 주문에 세액을 임의로 더하지 않습니다.</p>
   <p class="dash-basis">공급가액 집계분은 대시보드와 동일한 분류 기준이며 증빙 검토 완료 금액이 아닙니다. 직접입금은 세금계산서 미처리 정산 방식이며 입금 완료를 뜻하지 않습니다. 직수출은 해외 법인 직접 수출로 세금계산서 발급 대상이 아니며 상업송장·수출신고필증으로 증빙합니다.</p>
   ${summary.missingDates?`<p class="dash-tax-warning">발주일 누락·형식 오류 ${summary.missingDates}건은 기간 집계에서 제외됩니다.</p>`:''}
   <div class="fb">
@@ -2896,7 +3147,7 @@ function renderTax(){
     <select id="ft-m" onchange="selectTaxMonth(this.value)"><option value="">전체 월</option>${months.map(m=>`<option>${m}</option>`).join('')}</select>
     <select id="ft-st" onchange="filterTax()"><option value="">상태 전체</option>${[...TAX_ST,'연결 확인 필요'].map(s=>`<option>${s}</option>`).join('')}</select>
     <select id="ft-tax" onchange="filterTax()"><option value="">과세구분 전체</option><option>과세</option><option>영세</option><option>미확인</option></select>
-  </div><div id="tax-reconciliation" class="dash-basis"></div><div id="tax-content"></div>`;
+  </div><div id="tax-issued-kpi" class="dash-basis"></div><div id="tax-reconciliation" class="dash-basis"></div><div id="tax-content"></div><div id="tax-unmatched"></div>`;
   document.getElementById('ft-y').value=years.includes(year)?year:(years[0]||'');
   filterTax();
 }
@@ -2910,15 +3161,30 @@ function taxVisibleRows(){
   const year=value('ft-y'),month=value('ft-m'),status=value('ft-st'),tax=value('ft-tax');
   return (window._taxSummary?.taxRows||[]).filter(r=>(!year||r.month.slice(0,4)===year)&&(!month||r.month===month)&&(!status||r.taxStatus===status)&&(!tax||r.taxType===tax));
 }
+function taxShipMonths(r){
+  const ships=r.shipments||[];
+  return [...new Set(ships.map(s=>s.shipMonth||'출고일 없음'))].sort();
+}
+function taxShipHtml(r,m){
+  const ships=r.shipments||[];
+  if(!ships.length)return '-';
+  return taxShipMonths(r).map(month=>{
+    const nos=ships.filter(s=>(s.shipMonth||'출고일 없음')===month).map(s=>s.invoice);
+    const other=month!==m;
+    const label=month===m?esc(month):`<span class="badge bg-amber">${esc(month)}</span>`;
+    return other&&ships.length>1?`${label} <span style="color:var(--text2)">${nos.map(esc).join(', ')}</span>`:label;
+  }).join('<br>');
+}
 function taxRowHtml(r,m){
   const opts=TAX_ST.map(s=>`<option ${r.taxStatus===s?'selected':''}>${esc(s)}</option>`).join('');
   const status=r.custId
     ?`<select class="ss" data-customer-id="${esc(r.custId)}" data-customer="${esc(r.customer)}" data-month="${m}" onchange="updTaxSt2(this.dataset.customerId,this.dataset.customer,this.dataset.month,this.value,this)">${opts}</select>`
     :'<span class="badge bg-amber">연결 확인 필요</span>';
+  const iss=r.issued&&r.issued.count?`<div style="margin-top:4px"><span class="badge bg-green">발행 확인(계산서 ${r.issued.count}건)</span>${r.issued.diff?` <span class="badge bg-amber">차이 ${fmt(r.issued.diff)}</span>`:''}<div style="font-size:11px;color:var(--text2)">${r.issued.list.map(x=>`${esc(x.approval_number)} · ${esc(x.taxKind)}${x.kind==='correction'?'(수정)':''} · ${fmt(x.gross)}${x.confirmations.length?` · 구매확인서 ${x.confirmations.map(esc).join(', ')}`:''}`).join('<br>')}</div></div>`:'';
   return `<tr><td><strong>${esc(r.customer)}</strong></td><td>${esc(r.mgr)}</td><td>${esc(r.taxType)}</td>
   <td style="text-align:right">${fmt(r.amt)}</td><td style="text-align:right">${fmt(r.supplyAmt)}</td><td style="text-align:right">${fmt(r.pendingAmt)}</td>
   <td style="font-size:11px">${r.reasons.length?r.reasons.map(esc).join('<br>'):'영세 기본값 적용'}</td>
-  <td style="font-size:11px">${r.invoices.map(esc).join(', ')}</td><td>${status}</td></tr>`;
+  <td style="font-size:11px">${r.invoices.map(esc).join(', ')}</td><td style="font-size:11px">${taxShipHtml(r,m)}</td><td>${status}${iss}</td></tr>`;
 }
 function filterTax(){
   const rows=taxVisibleRows(),months=[...new Set(rows.map(r=>r.month))].sort().reverse();
@@ -2939,8 +3205,18 @@ function filterTax(){
   document.getElementById('tax-content').innerHTML=months.map(m=>{
     const monthRows=rows.filter(r=>r.month===m);
     return `<div class="card" style="margin-bottom:10px"><div class="card-hd"><h3>${m} · ${monthRows.length}개 업체</h3><span>등록금액 ${fmt(monthRows.reduce((a,r)=>a+r.amt,0))}</span></div>
-    <div class="tw"><table><thead><tr><th>거래처</th><th>담당자</th><th>현재 구분</th><th>등록금액</th><th>공급가액 집계분</th><th>확인 필요 금액</th><th>확인 사유</th><th>인보이스</th><th>상태</th></tr></thead><tbody>${monthRows.map(r=>taxRowHtml(r,m)).join('')}</tbody></table></div></div>`;
+    <div class="tw"><table><thead><tr><th>거래처</th><th>담당자</th><th>현재 구분</th><th>등록금액</th><th>공급가액 집계분</th><th>확인 필요 금액</th><th>확인 사유</th><th>인보이스</th><th>출고월</th><th>상태</th></tr></thead><tbody>${monthRows.map(r=>taxRowHtml(r,m)).join('')}</tbody></table></div></div>`;
   }).join('')||'<div class="est">데이터 없음</div>';
+  const kpi=document.getElementById('tax-issued-kpi');
+  if(kpi){
+    const _ls=typeof _taxLedgerState==='undefined'?'error':_taxLedgerState.status;
+    if(_ls==='loading'||_ls==='idle')kpi.textContent='발급내역을 불러오는 중이에요.';
+    else if(_ls!=='ready'||_purchaseConfirmations===null)kpi.textContent='발급내역을 읽지 못했어요. 새로고침해 주세요.';
+    else{const shown=rows.filter(r=>r.issued?.count);kpi.textContent=`계산서 확인 ${shown.reduce((a,r)=>a+r.issued.count,0)}건 · 합계 ${fmt(shown.reduce((a,r)=>a+r.issued.gross,0))} (클로브 매출 계산서, 작성월 기준. 줄의 월은 발주월이라 출고월이 다르면 어긋날 수 있음)`;}
+  }
+  const um=document.getElementById('tax-unmatched'),yv=document.getElementById('ft-y')?.value,mv=document.getElementById('ft-m')?.value;
+  const ulist=(window._taxIssued?.unmatched||[]).filter(u=>!u.month||((!yv||u.month.slice(0,4)===yv)&&(!mv||u.month===mv)));
+  if(um)um.innerHTML=ulist.length?`<div class="card"><div class="card-hd"><h3>주문 줄에 연결되지 않은 계산서 ${ulist.length}건</h3></div><div class="tw"><table><thead><tr><th>작성월</th><th>거래처</th><th>승인번호</th><th>구분</th><th>합계</th><th>구매확인서</th></tr></thead><tbody>${ulist.map(u=>`<tr><td>${esc(u.month||u.written_date||'-')}</td><td>${esc(_customers.find(c=>c.id===u.customer_id)?.name||'-')}</td><td>${esc(u.approval_number)}</td><td>${esc(u.taxKind)}</td><td style="text-align:right">${fmt(u.gross)}</td><td>${u.confirmations.map(esc).join(', ')}</td></tr>`).join('')}</tbody></table></div></div>`:'';
 }
 async function updTaxSt2(custId,name,month,val,el){
   const before=_taxRecords.find(r=>r.customer_id===custId&&r.month===month)||null;
@@ -2949,8 +3225,8 @@ async function updTaxSt2(custId,name,month,val,el){
 }
 function exportTax(){
   const rows=taxVisibleRows();
-  const data=[['발주월','거래처','담당자','현재 구분','등록금액','공급가액 집계분','확인 필요 금액','확인 사유','상태'],
-    ...rows.map(r=>[r.month,r.customer,r.mgr,r.taxType,r.amt,r.supplyAmt,r.pendingAmt,r.reasons.join(' / '),r.taxStatus])];
+  const data=[['발주월','거래처','담당자','현재 구분','등록금액','공급가액 집계분','확인 필요 금액','확인 사유','상태','출고월','계산서 승인번호','계산서 합계','계산서 차이','구매확인서'],
+    ...rows.map(r=>[r.month,r.customer,r.mgr,r.taxType,r.amt,r.supplyAmt,r.pendingAmt,r.reasons.join(' / '),r.taxStatus,taxShipMonths(r).join(', '),r.issued?.list.map(x=>x.approval_number).join(', ')||'',r.issued?.count?r.issued.gross:'',r.issued?.diff??'',r.issued?.list.flatMap(x=>x.confirmations).join(', ')||''])];
   const ws=XLSX.utils.aoa_to_sheet(data),wb=XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb,ws,'주문기준_세금검토');
   xlsxDownload(wb,`Entropy_세금검토_${today().replace(/-/g,'')}.xlsx`);
@@ -3010,7 +3286,7 @@ function filterCust(){
   if(!_custSort)window._custSort={col:'name',dir:'asc'};
   list=[...list].sort((a,b)=>{
     let va,vb;
-    if(_custSort.col==='rev'){va=_invoices.filter(i=>i.customer===a.name).reduce((s,v)=>s+itemsRev(getInvItems(v.id)),0);vb=_invoices.filter(i=>i.customer===b.name).reduce((s,v)=>s+itemsRev(getInvItems(v.id)),0);}
+    if(_custSort.col==='rev'){va=_invoices.filter(v=>v.status!=='Provisional').filter(i=>i.customer===a.name).reduce((s,v)=>s+itemsRev(getInvItems(v.id)),0);vb=_invoices.filter(v=>v.status!=='Provisional').filter(i=>i.customer===b.name).reduce((s,v)=>s+itemsRev(getInvItems(v.id)),0);}
     else if(_custSort.col==='supply_rate'){va=parseFloat(a.supply_rate)||0;vb=parseFloat(b.supply_rate)||0;}
     else{va=(a[_custSort.col]||'').toString().toLowerCase();vb=(b[_custSort.col]||'').toString().toLowerCase();}
     if(va<vb)return _custSort.dir==='asc'?-1:1;if(va>vb)return _custSort.dir==='asc'?1:-1;return 0;
@@ -3018,7 +3294,7 @@ function filterCust(){
   const isHold=c=>c.status==='보류';
   const active=list.filter(c=>!isHold(c)),held=list.filter(isHold);
   const row=c=>{
-    const invs=_invoices.filter(i=>i.customer===c.name);
+    const invs=_invoices.filter(v=>v.status!=='Provisional').filter(i=>i.customer===c.name);
     const rev=invs.reduce((a,v)=>a+itemsRev(getInvItems(v.id)),0);
     const cst=c.status||'거래중';
     const hold=isHold(c);
@@ -3070,9 +3346,73 @@ function exportCust(){
   }
 }
 
-function openNewCust(){_editCust=null;['c-name','c-code','c-addr','c-biz','c-ceo','c-contact','c-phone','c-email','c-biz-type','c-note','c-supply-rate'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});document.getElementById('c-mgr').value='liah';document.getElementById('c-tax').value='영세';document.getElementById('c-country').value='';document.getElementById('c-status').value='거래중';document.getElementById('m-cust-title').textContent='거래처 등록';om('m-cust');}
-function editCust(id){const c=_customers.find(x=>x.id===id);if(!c)return;_editCust=JSON.parse(JSON.stringify(c));document.getElementById('c-name').value=c.name;document.getElementById('c-code').value=c.code||'';document.getElementById('c-mgr').value=c.mgr||'liah';document.getElementById('c-country').value=c.country||'';document.getElementById('c-tax').value=c.tax||'영세';document.getElementById('c-biz').value=c.biz||'';document.getElementById('c-addr').value=c.addr||'';document.getElementById('c-ceo').value=c.ceo||'';document.getElementById('c-contact').value=c.contact||'';document.getElementById('c-phone').value=c.phone||'';document.getElementById('c-email').value=c.email||'';document.getElementById('c-biz-type').value=c.biz_type||'';document.getElementById('c-note').value=c.note||'';document.getElementById('c-status').value=c.status||'거래중';document.getElementById('c-supply-rate').value=c.supply_rate||'';document.getElementById('m-cust-title').textContent='거래처 수정';om('m-cust');}
-async function saveCust(){const name=document.getElementById('c-name').value.trim();if(!name){alert('업체명 필수');return;}const obj={name,code:document.getElementById('c-code').value,mgr:document.getElementById('c-mgr').value,country:document.getElementById('c-country').value,tax:document.getElementById('c-tax').value,biz:document.getElementById('c-biz').value,addr:document.getElementById('c-addr').value,ceo:document.getElementById('c-ceo').value,contact:document.getElementById('c-contact').value,phone:document.getElementById('c-phone').value,email:document.getElementById('c-email').value,biz_type:document.getElementById('c-biz-type').value,note:document.getElementById('c-note').value,status:document.getElementById('c-status').value,supply_rate:parseFloat(document.getElementById('c-supply-rate').value)||null};if(await requestRow('customers',_editCust?'update':'insert',_editCust?{id:_editCust.id}:{},obj,_editCust)){cm('m-cust');renderCustomers();}
+function openNewCust(){_editCust=null;['c-name','c-code','c-addr','c-biz','c-ceo','c-contact','c-phone','c-email','c-biz-type','c-note','c-supply-rate'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});document.getElementById('c-mgr').value='liah';document.getElementById('c-tax').value='영세';document.getElementById('c-country').value='';document.getElementById('c-status').value='거래중';document.getElementById('m-cust-title').textContent='거래처 등록';renderCustRetailEditor(null);om('m-cust');}
+// 저장된 담당자가 선택 목록에 없어도 그대로 보존합니다(목록에 없으면 빈 값으로 저장되던 문제).
+function setCustMgr(value){const el=document.getElementById('c-mgr');if(!el)return;const v=value==null?'':String(value);if(v&&el.options&&!Array.from(el.options).some(o=>o.value===v)){const o=document.createElement('option');o.value=v;o.textContent=v;el.appendChild(o);}el.value=v;}
+function editCust(id){const c=_customers.find(x=>x.id===id);if(!c)return;_editCust=JSON.parse(JSON.stringify(c));document.getElementById('c-name').value=c.name;document.getElementById('c-code').value=c.code||'';setCustMgr(c.mgr);document.getElementById('c-country').value=c.country||'';document.getElementById('c-tax').value=c.tax||'영세';document.getElementById('c-biz').value=c.biz||'';document.getElementById('c-addr').value=c.addr||'';document.getElementById('c-ceo').value=c.ceo||'';document.getElementById('c-contact').value=c.contact||'';document.getElementById('c-phone').value=c.phone||'';document.getElementById('c-email').value=c.email||'';document.getElementById('c-biz-type').value=c.biz_type||'';document.getElementById('c-note').value=c.note||'';document.getElementById('c-status').value=c.status||'거래중';document.getElementById('c-supply-rate').value=c.supply_rate||'';document.getElementById('m-cust-title').textContent='거래처 수정';renderCustRetailEditor(c.id);om('m-cust');}
+async function saveCust(){
+  const name=document.getElementById('c-name').value.trim();if(!name){alert('업체명 필수');return;}
+  const obj={name,code:document.getElementById('c-code').value,mgr:document.getElementById('c-mgr').value,country:document.getElementById('c-country').value,tax:document.getElementById('c-tax').value,biz:document.getElementById('c-biz').value,addr:document.getElementById('c-addr').value,ceo:document.getElementById('c-ceo').value,contact:document.getElementById('c-contact').value,phone:document.getElementById('c-phone').value,email:document.getElementById('c-email').value,biz_type:document.getElementById('c-biz-type').value,note:document.getElementById('c-note').value,status:document.getElementById('c-status').value,supply_rate:parseFloat(document.getElementById('c-supply-rate').value)||null};
+  if(!_editCust){if(await requestRow('customers','insert',{},obj,null)){cm('m-cust');renderCustomers();}return;}
+  // 거래처 정보와 기준 소비자가 변경을 하나의 변경요청으로 묶습니다.
+  const plan=custRetailChanges(_editCust.id);
+  if(plan.errors.length){alert(plan.errors.join('\n'));return;}
+  if(!plan.changes.length){if(await requestRow('customers','update',{id:_editCust.id},obj,_editCust)){cm('m-cust');renderCustomers();}return;}
+  const custChanged=Object.keys(obj).some(k=>k==='supply_rate'?(obj[k]===null?_editCust[k]!=null:Number(_editCust[k])!==obj[k]):String(_editCust[k]??'')!==String(obj[k]??''));
+  try{
+    const ops=[];
+    if(custChanged)ops.push(await rowChange('customers','update',{id:_editCust.id},obj,_editCust));
+    for(const change of plan.changes)ops.push(await rowChange(...change));
+    if(await queueChanges(ops)){cm('m-cust');renderCustomers();}
+  }catch(error){toast('요청 실패: '+error.message);}
+}
+
+// ─── 거래처 기준 소비자가 편집 (계약상 수정 국내 소비자가) ───
+let _custRetailDraft=[], _custRetailCustomerId=null;
+function renderCustRetailEditor(customerId){
+  if(customerId!==undefined){
+    _custRetailCustomerId=customerId;
+    _custRetailDraft=customerId?(_customerRetailPrices||[]).filter(r=>r.customer_id===customerId).map(r=>({id:r.id,barcode:r.barcode,retail_price:r.retail_price,note:r.note||''})):[];
+  }
+  const host=document.getElementById('c-retail-prices');
+  if(!host)return;
+  if(!_custRetailCustomerId){host.innerHTML='<div style="font-size:11px;color:var(--text3)">거래처 등록이 승인된 뒤 수정 화면에서 입력할 수 있습니다.</div>';return;}
+  const productOf=bc=>(_products||[]).find(x=>String(x.barcode||'').trim()===String(bc||'').trim());
+  const rows=_custRetailDraft.map((r,i)=>{const p=productOf(r.barcode);return `<tr>
+    <td><input value="${esc(r.barcode)}" style="width:120px" oninput="custRetailSet(${i},'barcode',this.value)" onchange="renderCustRetailEditor()"/></td>
+    <td style="font-size:11px;color:${p?'var(--text2)':'var(--red)'}">${esc(p?p.name:(r.barcode?'제품 목록에 없는 바코드':''))}</td>
+    <td style="text-align:right;font-size:11px;color:var(--text3)">${p?.price?fmt(p.price):'-'}</td>
+    <td><input type="number" min="0" value="${esc(r.retail_price)}" style="width:90px" oninput="custRetailSet(${i},'retail_price',this.value)"/></td>
+    <td><input value="${esc(r.note)}" placeholder="예: 11/03 가격표" style="width:140px" oninput="custRetailSet(${i},'note',this.value)"/></td>
+    <td><button class="btn btn-sm" type="button" onclick="custRetailRemove(${i})" title="삭제"><i class="ti ti-trash"></i></button></td>
+  </tr>`;}).join('');
+  host.innerHTML=`<div style="font-size:11px;color:var(--text3);margin-bottom:6px">계약상 RSP와 다른 소비자가로 오퍼한 제품만 입력합니다. 입력한 제품은 발주 입력·RAW 업로드에서 <b>기준 소비자가 × 공급률</b>로 단가를 계산하고, 나머지 제품은 RSP 판매가 기준 그대로입니다.</div>
+    <div style="max-height:220px;overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">
+      <thead><tr style="background:var(--bg3)"><th style="text-align:left;padding:4px">바코드</th><th style="text-align:left;padding:4px">제품명</th><th style="text-align:right;padding:4px">RSP</th><th style="text-align:left;padding:4px">기준 소비자가</th><th style="text-align:left;padding:4px">근거 메모</th><th></th></tr></thead>
+      <tbody>${rows||'<tr><td colspan="6" style="padding:6px;color:var(--text3)">등록된 기준 소비자가가 없습니다. 모든 제품을 RSP 기준으로 계산합니다.</td></tr>'}</tbody>
+    </table></div>
+    <div style="display:flex;gap:6px;margin-top:6px;align-items:flex-start;flex-wrap:wrap">
+      <button class="btn btn-sm" type="button" onclick="custRetailAdd()"><i class="ti ti-plus"></i> 행 추가</button>
+      <textarea id="c-retail-paste" rows="2" placeholder="엑셀에서 붙여넣기: 바코드 [탭] 기준 소비자가 [탭] 메모" style="flex:1;min-width:220px;font-size:11px"></textarea>
+      <button class="btn btn-sm" type="button" onclick="custRetailPaste()">붙여넣기 반영</button>
+    </div>`;
+}
+function custRetailSet(i,key,value){if(_custRetailDraft[i])_custRetailDraft[i][key]=value;}
+function custRetailAdd(){_custRetailDraft.push({barcode:'',retail_price:'',note:''});renderCustRetailEditor();}
+function custRetailRemove(i){_custRetailDraft.splice(i,1);renderCustRetailEditor();}
+function custRetailPaste(){
+  const el=document.getElementById('c-retail-paste');
+  const parsed=CustomerPrices.parsePaste(el?.value||'');
+  if(parsed.errors.length){alert(parsed.errors.join('\n'));return;}
+  // 같은 바코드는 붙여넣은 값으로 덮어씁니다.
+  parsed.rows.forEach(row=>{const hit=_custRetailDraft.find(r=>String(r.barcode).trim()===row.barcode);if(hit){hit.retail_price=row.retail_price;if(row.note)hit.note=row.note;}else _custRetailDraft.push(row);});
+  if(el)el.value='';
+  renderCustRetailEditor();
+  toast(`${parsed.rows.length}개 행을 반영했습니다. 변경 요청 제출을 눌러야 저장됩니다.`);
+}
+function custRetailChanges(customerId){
+  if(customerId!==_custRetailCustomerId)return {errors:[],changes:[]};
+  return CustomerPrices.planChanges({customerId,before:_customerRetailPrices,draft:_custRetailDraft});
 }
 
 // ─── CALENDAR ───
@@ -3091,9 +3431,9 @@ function buildCalendar(){
   const _now=new Date();_now.setHours(_now.getHours()+9);const today=_now.toISOString().slice(0,10);
   const moStr=String(mo+1).padStart(2,'0');
 
-  // 날짜별 매출 집계 (Paid 기준)
+  // 날짜별 매출 집계 (Paid 기준, 가발주 제외)
   const dayRevMap={};
-  _invoices.filter(v=>v.order_date&&v.order_date.startsWith(yr+'-'+moStr)).forEach(v=>{
+  _invoices.filter(v=>v.status!=='Provisional').filter(v=>v.order_date&&v.order_date.startsWith(yr+'-'+moStr)).forEach(v=>{
     const rev=itemsRev(getInvItems(v.id));
     if(getInvItems(v.id).some(i=>i.sales_type==='Paid'))dayRevMap[v.order_date]=(dayRevMap[v.order_date]||0)+rev;
   });
@@ -3108,7 +3448,7 @@ function buildCalendar(){
 
   // 발주일
   _invoices.filter(v=>v.order_date&&v.order_date.startsWith(yr+'-'+moStr)).forEach(v=>{
-    addEv(v.order_date,{type:'order',label:v.customer,color:'#2563EB',id:v.id});
+    addEv(v.order_date,{type:'order',label:v.status==='Provisional'?v.customer+' (가발주)':v.customer,color:v.status==='Provisional'?'#94A3B8':'#2563EB',id:v.id});
   });
   // 입고예정
   _stocks.filter(s=>s.date&&s.date.startsWith(yr+'-'+moStr)).forEach(s=>{
@@ -3287,7 +3627,9 @@ function renderDriveDocs(){
     const invoiceId=document.getElementById('m-inv-view')?.dataset.invoiceId;
     detail.innerHTML=driveNotice()+driveRowsHtml(_driveRows.filter(d=>d.invoice_id===invoiceId),false);
   }
-  _invoices.forEach(i=>updateInvFileIcon(i.id));
+  _invoices.forEach(i=>{updateInvFileIcon(i.id);updateShipEvidence(i.id);});
+  // 출고 필터가 '증빙없음'이면 Drive 증빙을 불러온 뒤 목록을 다시 거른다.
+  if(document.getElementById('fi-sh')?.value==='출고완료(증빙없음)')refreshInvoiceStatusList();
 }
 async function loadDriveDocs(){
   const ticket=++_driveReadSeq,epoch=_driveEpoch;
@@ -3952,7 +4294,7 @@ sb.auth.onAuthStateChange(async (event, session) => {
       _appLoaded = true;
       showMainApp(session.user);
       if(!await loadAll())return;
-      go('dash');
+      goStartPage();
       keepAlive();
     }
   } else if(event === 'SIGNED_OUT'){
@@ -3989,7 +4331,7 @@ function keepAlive(){
   _appLoaded = true;
   showMainApp(session.user);
   if(!await loadAll())return;
-  go('dash');
+  goStartPage();
   keepAlive();
 })();
 
@@ -3997,8 +4339,9 @@ function keepAlive(){
 let _caSelected='';
 
 function renderCustAnalysis(){
-  const custNames=[...new Set(_invoices.map(v=>v.customer).filter(Boolean))].sort();
-  if(!_caSelected&&custNames.length)_caSelected=custNames[0];
+  const custNames=[...new Set(regionInvoices().map(v=>v.customer).filter(Boolean))].sort();
+  if((!_caSelected||!custNames.includes(_caSelected))&&custNames.length)_caSelected=custNames[0];
+  if(!custNames.length)_caSelected='';
 
   document.getElementById('content').innerHTML=`
   <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap">
@@ -4015,7 +4358,7 @@ function renderCustAnalysis(){
 }
 
 function buildCustAnalysis(cust){
-  const invs=_invoices.filter(v=>v.customer===cust);
+  const invs=_invoices.filter(v=>v.status!=='Provisional').filter(v=>v.customer===cust);
   const items=_items.filter(i=>invs.find(v=>v.id===i.invoice_id));
 
   // 타입별 금액
@@ -4139,7 +4482,7 @@ function buildCustAnalysis(cust){
           <td style="text-align:right;font-size:11px">${vi.some(i=>i.sales_type==='Paid')?fmt(vp):'-'}</td>
           <td style="text-align:right;font-size:11px;color:var(--red)">${vf>0?fmt(vf):'-'}</td>
           <td><span class="badge ${v.status==='Paid'?'bg-green':v.status==='Closed'?'bg-gray':'bg-amber'}">${v.status==='Paid'?'입금완료':v.status==='Closed'?'무상 종결':'미입금'}</span></td>
-          <td><span class="badge ${v.ship_status==='출고완료'?'bg-green':'bg-amber'}">${v.ship_status||'미출고'}</span></td>
+          <td><span class="badge ${v.ship_status==='출고완료'?'bg-green':v.ship_status==='출고완료(증빙없음)'?'bg-gray':'bg-amber'}">${v.ship_status||'미출고'}</span></td>
         </tr>`;
       }).join('')}</tbody>
     </table></div>
@@ -4175,7 +4518,7 @@ function buildCustAnalysis(cust){
 function printCustReport(){
   const cust=_caSelected;
   if(!cust)return;
-  const invs=_invoices.filter(v=>v.customer===cust);
+  const invs=_invoices.filter(v=>v.status!=='Provisional').filter(v=>v.customer===cust);
   const items=_items.filter(i=>invs.find(v=>v.id===i.invoice_id));
 
   const paid=items.filter(i=>i.sales_type==='Paid').reduce((a,i)=>a+InvoiceAmounts.amount(i),0);
@@ -4257,7 +4600,7 @@ function printCustReport(){
 </style>
 </head><body>
   <h1>📊 ${cust}</h1>
-  <div class="subtitle">거래처 분석 보고서 &nbsp;|&nbsp; 출력일: ${today()} &nbsp;|&nbsp; Entropy Makeup</div>
+  <div class="subtitle">거래처 분석 보고서 &nbsp;|&nbsp; 출력일: ${today()} &nbsp;|&nbsp; 브랜드지놈</div>
 
   <!-- KPI -->
   <div class="section">
@@ -4366,7 +4709,7 @@ function printCustReport(){
   </div>
 
   <div class="footer">
-    <span>Entropy Makeup 해외영업 관리 시스템</span>
+    <span>브랜드지놈 대시보드</span>
     <span>출력일: ${today()} | 기밀문서 - 외부 유출 금지</span>
   </div>
 
@@ -4621,7 +4964,7 @@ function buildProductList(){
 // 제품별 판매 요약 (invoice_items 바코드 기준, 접미사 제품은 원바코드 매칭도 포함)
 function pdSales(bc){
   const base=pdBase(bc);
-  const its=_items.filter(i=>{const b=String(i.barcode||'').trim();return b===bc||(bc!==base&&b===base);});
+  const its=_items.filter(i=>{const b=String(i.barcode||'').trim();return b===bc||(bc!==base&&b===base);}).filter(i=>_invoices.find(v=>v.id===i.invoice_id)?.status!=='Provisional');
   const paid=its.filter(i=>i.sales_type==='Paid');
   const qty=paid.reduce((a,i)=>a+(i.qty||0),0);
   const rev=paid.reduce((a,i)=>a+InvoiceAmounts.amount(i),0);
@@ -4698,7 +5041,7 @@ function printProductSheet(){
   w.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${esc(p.name_kr||'제품 시트')}</title><style>${css}
     body{background:#fff;padding:18px;user-select:text}.card{box-shadow:none;border:0.5px solid #ccd}.kpi{border:0.5px solid #dde}
     @media print{body{padding:0}@page{size:A4;margin:12mm}.print-btn{display:none}}</style></head><body>
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><div style="font-size:11px;color:#667">Entropy Makeup · 제품 상세 시트 · ${today()}</div><button class="btn btn-primary print-btn" onclick="window.print()">인쇄</button></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><div style="font-size:11px;color:#667">브랜드지놈 · 제품 상세 시트 · ${today()}</div><button class="btn btn-primary print-btn" onclick="window.print()">인쇄</button></div>
     ${pdDetailHtml(p,true)}</body></html>`);
   w.document.close();
 }
@@ -4787,7 +5130,7 @@ async function openInvoiceStatusRequest(id,select){
  try{
   const {data,error}=await sb.rpc('find_my_invoice_requests',{p_invoice_id:id});if(error)throw error;
   const request=RequestEditor.prepareInvoice(inv,data||[]);
-  if(['준비중','출고완료'].includes(selectedShip)){
+  if(shipStatuses().includes(selectedShip)){
    const op=request.operations.find(op=>(op.action==='invoice'&&op.id===id)||(op.table==='invoices'&&op.key?.id===id));
    (op.action==='invoice'?op.invoice:op.values).ship_status=selectedShip;
   }

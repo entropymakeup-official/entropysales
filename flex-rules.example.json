@@ -1,0 +1,12 @@
+{
+  "tax_invoice": {
+    "form": "세금계산서 발행 요청의 건",
+    "approvers": ["가짜 경영지원"],
+    "cc": ["가짜 물류", "가짜 본부장", "가짜 마케팅", "가짜 대표"],
+    "required_files": ["사업자등록증", "구매확인서(영세일 때)"],
+    "confirmed": true
+  },
+  "purchase_confirm": { "form": "", "approvers": [], "cc": [], "required_files": [], "confirmed": false },
+  "seal": { "form": "", "approvers": [], "cc": [], "required_files": [], "confirmed": false },
+  "payment": { "form": "", "approvers": [], "cc": [], "required_files": [], "confirmed": false }
+}

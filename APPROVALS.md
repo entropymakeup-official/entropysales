@@ -87,3 +87,57 @@ DB 소유자·서비스 관리자의 SQL 권한 자체를 제한하는 기능은
 ## 검증 근거
 
 합성 자료의 독립 PGlite DB에서 승인 전 보존·자기 승인·다른 사용자 승인 거부·직접 쓰기/일괄 비우기 차단·충돌·중복/재전송·반려·원자적 롤백·삭제 연쇄를 검사합니다. 기존 폼 테스트는 즉시 저장 성공 대신 요청 제출 후 확정 상태 보존을 확인합니다. 관리자 페이지는 XSS 이스케이프, 전후 비교, 삭제 자식 자료, 로그인 전환/응답 순서, 오류 상태, 명시적 승인/반려를 검사합니다.
+
+## 출고완료(증빙없음) (2026-11-13)
+
+실제로 나갔지만 선적서류가 없는 주문을 `준비중`과 구분해 표시합니다.
+
+- **새 출고 상태 `출고완료(증빙없음)`**: 기존 주문에서 변경 요청·승인으로 바꿉니다. 선적서류는 요구하지 않으므로 요청 사유에 왜 증빙이 없는지 적습니다. 새 주문을 처음부터 이 상태로 등록할 수 없습니다. 나중에 선적서류를 찾으면 붙여서 `출고완료`로 바꿉니다.
+- **자동 표시**: `출고완료`인데 `선적서류`가 연결되지 않은 주문(10/27 증빙 규칙 이전에 완료된 주문 등)은 상태 값을 바꾸지 않고 목록 출고 칸에 `증빙없음` 표시, 상세에 `출고완료(증빙없음)`으로 보입니다. Drive 증빙을 불러오기 전에는 표시하지 않습니다.
+- **필터**: 출고 필터 `출고완료(증빙없음)`은 두 경우를 모두 보여 줍니다.
+- **바뀌지 않는 것**: `출고완료`의 선적서류 규칙, 무상 종결(Closed)의 "선적서류가 있는 출고완료" 조건, 본인 승인 메모 규칙(새 상태는 대상 아님). 대시보드 매출·수량 집계는 출고 상태를 쓰지 않습니다.
+- **서버**: `sql/ship-no-evidence.sql`이 `settlement_guard`의 새 주문 차단 조건에 새 상태를 더하고, `invoices.ship_status`를 세 값(`준비중`·`출고완료`·`출고완료(증빙없음)`)으로 제한합니다. 설치된 정의에서 표식을 정확히 1번 찾지 못하거나 이미 설치됐으면 중단합니다.
+
+설치 순서: `sql/ship-no-evidence.sql`을 먼저 실행한 뒤 `app.js`, `index.html`, `request-editor.js`, `style.css`를 배포합니다.
+
+## 가발주 Provisional (2026-12-07)
+
+확정 발주 전에 들어온 가발주를 대시보드에 등록하되, 매출·미수로 보지 않는 주문 상태입니다.
+
+- **등록**: RAW 데이터 `발주 입력`에서 `가발주로 등록`을 체크하거나, 주문 등록 창 Status에서 `Provisional (가발주)`를 고릅니다. 기존 주문은 변경 요청 화면에서 상태를 바꿉니다. 엑셀 업로드는 그대로 미입금(Ordered)으로 등록됩니다.
+- **조건 (서버가 확인, `sql/provisional-order-status.sql`)**: 가발주 주문에는 입금일·출고일을 넣을 수 없고 출고 상태는 `준비중`만 됩니다(`invoices_provisional_unsettled`). 발주가 확정되면 미입금(Ordered)으로 바꾼 뒤 기존 증빙 규칙대로 입금·출고를 처리합니다. 가발주에서 바로 입금완료로 바꿔도 입금증빙은 그대로 필요합니다.
+- **집계**: 대시보드 총매출·공급가액·무료 제공, 월별현황, 세금계산서, 위탁 정산 주문 합계, 기간별 보고서, 거래처 매출, 업체별·제품별 분석, 달력 매출에서 뺍니다. 대시보드 기준 문구에 가발주 건수와 Paid 품목 금액을 따로 적습니다.
+- **목록**: 입금 칸 `가발주`, 출고 칸 `출고 전(가발주)` 표시. 입금 필터 `미입금`에서 빠지고 `가발주` 필터가 생깁니다. 달력에는 회색 `(가발주)`로 표시합니다.
+- **되돌리기**: `sql/provisional-order-status-rollback.sql`. 가발주 주문이 남아 있으면 중단합니다.
+
+설치 순서: `sql/provisional-order-status.sql`을 먼저 실행한 뒤 `app.js`, `index.html`, `admin.html`, `request-editor.js`, `dashboard-model.js`, `dashboard-ui.js`, `consignment-settlement.js`를 배포합니다. 반대 순서로 배포하면 가발주 등록 요청이 승인 단계에서 `INVALID_STATUS`로 거절됩니다.
+
+## 홈택스 계산서 금액 거래처 연결 (2026-11-13)
+
+`tax_invoice_amounts`(홈택스 계산서 금액 표)는 직접 쓰기가 막혀 있고 변경 요청 대상도 아니어서, 계산서가 다른 거래처에 잘못 연결돼도 고칠 길이 없었습니다.
+
+- **허용 범위**: 이 표는 `update`로 `customer_id` 한 칸만 바꿀 수 있습니다. 승인번호·사업자번호·금액 등 홈택스 원본 값과 추가·삭제는 `TAX_INVOICE_AMOUNT_CUSTOMER_ONLY`로 거절합니다.
+- **사업자번호 확인**: 새 거래처의 사업자번호(숫자만)가 계산서 `buyer_business_number`와 같아야 합니다. 다르거나 거래처를 비우면 `TAX_INVOICE_AMOUNT_BUYER_MISMATCH`로 거절합니다.
+- **서버**: `sql/tax-invoice-amount-customer.sql`이 `apply_operations`의 허용 표 목록에 이 표를 더하고 위 검사를 넣습니다. 설치된 정의에서 표식을 정확히 1번 찾지 못하거나 이미 설치됐으면 중단합니다. 사업자번호는 양쪽 모두 숫자만 비교하고, 계산서 쪽 번호에 숫자가 없으면 거절합니다.
+- **되돌리기**: `sql/tax-invoice-amount-customer-rollback.sql`이 승인 함수를 설치 전 정의로 돌립니다. 이미 승인된 거래처 연결은 그대로 둡니다.
+- **화면**: 관리자 승인 화면·변경 요약에 표 이름 `홈택스 계산서 금액`이 나옵니다. 화면 버튼은 없고, 요청은 `submit_change_request`로 올립니다.
+
+## 거래처 기준 소비자가 (2026-11-23)
+
+일부 거래처는 계약상 "거래처별 기준 소비자가 × 공급률"로 오퍼합니다. 대시보드는 단가를 항상 RSP(`products.price`) × 공급률로 계산해서, 예를 들어 RSP 10,000원 제품을 거래처 A(공급률 30%)에 3,000원으로 계산하지만 거래처 A 가격표의 기준 소비자가가 12,000원이면 맞는 단가는 3,600원입니다. RSP 자체를 바꾸면 RSP 기준인 다른 거래처 공급가까지 바뀝니다. (실제 거래처명·공급률·가격은 이 공개 저장소에 적지 않습니다.)
+
+- **표**: `customer_retail_prices`(거래처, 바코드, 기준 소비자가, 근거 메모). 거래처·바코드당 1행. 다른 거래처에는 영향이 없습니다.
+- **계산**: 발주 입력 자동 단가, RAW Excel 업로드의 최종 단가와 단가 불일치 알림이 모두 `기준 소비자가가 있으면 그 값, 없으면 RSP` × 공급률을 씁니다. 업로드 미리보기의 `기준가` 칸에 거래처 기준가가 쓰였는지 표시합니다.
+- **입력**: 거래처 관리 → 거래처 수정 → `거래처 기준 소비자가`. 행 추가 또는 엑셀에서 `바코드 [탭] 기준 소비자가 [탭] 메모`를 붙여넣습니다. 거래처 정보 변경과 함께 하나의 변경 요청으로 올라가고 관리자 승인 후 반영됩니다. 새 거래처는 등록 승인 뒤 수정 화면에서 입력합니다.
+- **서버**: `sql/customer-retail-prices.sql`이 표·읽기 정책·승인 트리거를 만들고 `apply_operations`의 허용 표 목록에 이 표를 더합니다. 설치된 정의에서 표식(`'contacts','tax_invoice_amounts') or a is null`)을 정확히 1번 찾지 못하면 중단합니다.
+- **설치 전**: 표가 없어도 화면은 열리고, 모든 거래처가 기존처럼 RSP 기준으로 계산됩니다(기준 소비자가 편집은 변경 요청 제출 단계에서 거절).
+
+설치 순서: `sql/customer-retail-prices.sql`을 먼저 실행한 뒤 `customer-prices.js`, `app.js`, `index.html`, `admin-approvals.js`, `change-summary.js`를 배포합니다. 그다음 해당 거래처 가격표의 기준 소비자가를 변경 요청으로 등록합니다.
+
+## 세금계산서·구매확인서 발급내역 추가 (2026-11-27)
+
+클로브 매출 계산서와 구매확인서를 `tools/tax-issuance-import.cjs`가 만든 승인 요청으로 추가합니다(절차: docs/tax-issuance-import.md).
+
+- **`tax_invoice_amounts` insert**: 승인번호·작성일·발급일이 있고, `record_kind`가 `original`|`correction`, 통화 `KRW`, 공급가액+세액=합계(세 값 모두 숫자)이며, 거래처 사업자번호(숫자만)가 `buyer_business_number`와 같을 때만 허용합니다. 어긋나면 `TAX_INVOICE_AMOUNT_INSERT_INVALID` 또는 `TAX_INVOICE_AMOUNT_BUYER_MISMATCH`로 거절합니다. update는 `customer_id`만, delete는 금지입니다.
+- **`purchase_confirmations` insert**: `doc_number`·`issued_date`가 있고 `amount_krw`가 숫자이며, 거래처 사업자번호(숫자만)가 `buyer_business_number`와 같을 때만 허용합니다(`PURCHASE_CONFIRMATION_INVALID`·`PURCHASE_CONFIRMATION_BUYER_MISMATCH`). update는 `customer_id`·`tax_invoice_approval_number`만, delete는 금지입니다(`PURCHASE_CONFIRMATION_LINK_ONLY`).
+- **서버**: `sql/tax-issuance.sql`, 되돌리기 `sql/tax-issuance-rollback.sql`. 설치된 정의에서 표식을 정확히 1번 찾지 못하거나 이미 설치됐으면 중단합니다.

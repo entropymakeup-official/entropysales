@@ -52,9 +52,12 @@
     return {rows,roundedRows:rowWon,displayTotal:totalWon,adjustment:totalWon-rowWon};
   }
   function summarizeSupply(invoices,items,period,customers){
-    const original=summarize(invoices,items,period);
-    const result=summarize(invoices.filter(i=>i.status!=='Cancelled'),items,period);
+    // 가발주(Provisional)는 확정 전 주문이라 매출에서 빼고 따로 보여 준다.
+    const provisional=summarize(invoices.filter(i=>i.status==='Provisional'),items,period);
+    const original=summarize(invoices.filter(i=>i.status!=='Provisional'),items,period);
+    const result=summarize(invoices.filter(i=>i.status!=='Cancelled'&&i.status!=='Provisional'),items,period);
     result.cancelledCount=original.rows.length-result.rows.length;
+    result.provisionalCount=provisional.rows.length;result.provisionalRevenue=provisional.revenue;
     result.recordedRevenue=result.revenue;result.revenue=0;result.pendingRevenue=0;
     result.byMonth=Object.fromEntries(result.months.map(m=>[m,0]));
     result.byCustomer=Object.create(null);result.byManager=Object.create(null);
@@ -90,15 +93,25 @@
         const matches=customers.filter(c=>c.name===inv.customer),c=matches.length===1?matches[0]:null;
         groups.set(key,{month,customer:inv.customer||'거래처 미입력',custId:c?.id||null,mgr:c?.mgr||inv.mgr||'-',
           taxType:['영세','과세'].includes(c?.tax)?c.tax:'미확인',taxStatus:c?.id?(records.find(r=>r.customer_id===c.id&&r.month===month)?.status||'발행예정'):'연결 확인 필요',
-          amt:0,supplyAmt:0,pendingAmt:0,pendingCount:0,invoices:[],reasons:[]});
+          amt:0,supplyAmt:0,pendingAmt:0,pendingCount:0,invoices:[],reasons:[],shipments:[]});
       }
       const group=groups.get(key);
       group.amt+=row.recordedRevenue;group.supplyAmt+=row.revenue;group.pendingAmt+=row.pendingRevenue;
       group.invoices.push(inv.no||String(inv.id));
+      group.shipments.push({invoice:inv.no||String(inv.id),shipMonth:validDate(inv.ship_date)?inv.ship_date.slice(0,7):null});
       if(row.tax.pending){group.pendingCount++;if(!group.reasons.includes(row.tax.reason))group.reasons.push(row.tax.reason);}
     });
     return {...summary,taxRows:[...groups.values()]};
   }
-  const api={summarize,summarizeSupply,summarizeTax,validDate,allTimePeriod,evidence};
+  // 국내/해외 B2B 구분: 거래처 마스터 국가가 South Korea면 국내('kr'), 그 밖(마스터에 없는 거래처 포함)은 해외('global').
+  function customerRegion(customers,name){
+    const c=(customers||[]).find(x=>x.name===name);
+    return c&&String(c.country||'').trim()==='South Korea'?'kr':'global';
+  }
+  function invoicesInRegion(invoices,customers,region){
+    if(!region)return invoices;
+    return invoices.filter(v=>customerRegion(customers,v.customer)===region);
+  }
+  const api={summarize,summarizeSupply,summarizeTax,validDate,allTimePeriod,evidence,customerRegion,invoicesInRegion};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.DashboardModel=api;
 })(typeof globalThis!=='undefined'?globalThis:this);
