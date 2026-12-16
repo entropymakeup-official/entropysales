@@ -85,7 +85,7 @@ test('B2B 화면: 거래처 마스터 국가가 South Korea인 주문만 국내,
 });
 
 test('사이드바: 대시보드와 공통 메뉴는 항상 보이고, 국내/해외 안에 B2B·B2C 메뉴가 있다',()=>{
-  for(const id of ['dash-kr','invoices-kr','custanalysis-kr','monthly-kr','tax','consign','kr-b2c'])assert.match(index,new RegExp(`data-region="kr"[^>]*id="nav-${id}"`));
+  for(const id of ['dash-kr','invoices-kr','custanalysis-kr','monthly-kr','tax','consign','kr-b2c','kr-b2c-close'])assert.match(index,new RegExp(`data-region="kr"[^>]*id="nav-${id}"`));
   for(const id of ['dash-global','invoices-global','custanalysis-global','monthly-global','b2c-amazon','b2c-tiktok','b2c-shopify'])assert.match(index,new RegExp(`data-region="global"[^>]*id="nav-${id}"`));
   for(const id of ['overview','raw','tasks','logistics','support','customers','contracts','productmaster','products','docs'])
     assert.doesNotMatch(index,new RegExp(`data-region="[a-z]+"[^>]*id="nav-${id}"`));
