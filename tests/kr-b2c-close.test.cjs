@@ -31,10 +31,10 @@ async function seed(d){
   ['10052','M4','M4-1','정상',4000,0,'2026-10-25','2026-11-02',null],
   ['10052','M5','M5-1','정상',6000,0,'2026-10-20','2026-10-28',null],
   ['10052','M6','M6-1','배송후 전체 취소',2000,0,'2026-10-08','2026-10-10','2026-11-15'],
-  ['10051','O1','PO1','정상',21000,0,'2026-11-02','2026-11-03',null],
-  ['10051','O2','PO2','정상',15000,0,'2026-11-03','2026-11-04',null],
-  ['10072','C1','C1-1','정상',30000,0,'2026-11-05','2026-11-06',null],
-  ['10072','C0','C0-1','정상',8000,0,'2026-10-30','2026-11-07',null],
+  ['10051','2026110200000001','2026110211111111','정상',21000,0,'2026-11-02','2026-11-03',null],
+  ['10051','2026110300000002','2026110322222222','정상',15000,0,'2026-11-03','2026-11-04',null],
+  ['10072','20261105-0000001','C1-1','정상',30000,0,'2026-11-05','2026-11-06',null],
+  ['10072','20261030-0000000','C0-1','정상',8000,0,'2026-10-30','2026-11-07',null],
   ['10093','S1','S1-1','정상',1000,0,'2026-11-05','2026-11-05',null],
   ['10184','Y1','Y1-1','정상',9000,0,'2026-11-08','2026-11-08',null],
  ];
@@ -44,14 +44,14 @@ async function seed(d){
    sale_amount,settle_amount,refund_amount,ordered_on,collected_on,shipped_at,canceled_on,first_import_file_id,last_import_file_id)
    values($1,1,$2,$3,$4,'배송',$5,1,1,$6,$6,$7,$8,$8,$9,$10,1,1)`,[n,s,o,dn,cs,sale,ref,od,sh,cn]);}
  const src=(code,acc,key,data)=>d.query('insert into erp.kr_b2c_source_rows(source_code,account_code,row_key,data) values($1,$2,$3,$4)',[code,acc,key,JSON.stringify(data)]);
- await src('NAVER_SETTLE','entropy-smartstore','s1',{product_order_id:'PO1',order_id:'O1',product_order_type:'PROD_ORDER',settle_basis_date:'2026-11-10',pay_settle_amount:19000});
- await src('NAVER_SETTLE','entropy-smartstore','s2',{product_order_id:null,order_id:'O1',product_order_type:'DELIVERY',settle_basis_date:'2026-11-10',pay_settle_amount:3000});
- await src('NAVER_ORDER','entropy-smartstore','PO9',{order_id:'O9',dispatched_at:'2026-10-20T10:00:00+09:00',return_completed_at:'2026-11-20T10:00:00+09:00',total_payment_amount:12000});
- await src('CAFE24_ORDER','pshsh0801','C1',{order_id:'C1',paid:true,canceled:false,order_price_amount:30000,coupon_discount_price:2000,membership_discount_amount:1000,
+ await src('NAVER_SETTLE','entropy-smartstore','2026110211111111|PROD_ORDER|NORMAL_SETTLE_ORIGINAL|2026-11-10',{product_order_id:'2026110211111111',order_id:'2026110200000001',product_order_type:'PROD_ORDER',settle_basis_date:'2026-11-10',pay_settle_amount:19000});
+ await src('NAVER_SETTLE','entropy-smartstore','2026110200000001|DELIVERY|NORMAL_SETTLE_ORIGINAL|2026-11-10',{product_order_id:null,order_id:'2026110200000001',product_order_type:'DELIVERY',settle_basis_date:'2026-11-10',pay_settle_amount:3000});
+ await src('NAVER_ORDER','entropy-smartstore','2026101999999999',{order_id:'2026101900000009',dispatched_at:'2026-10-20T10:00:00+09:00',return_completed_at:'2026-11-20T10:00:00+09:00',total_payment_amount:12000});
+ await src('CAFE24_ORDER','pshsh0801','20261105-0000001',{order_id:'20261105-0000001',paid:true,canceled:false,order_price_amount:30000,coupon_discount_price:2000,membership_discount_amount:1000,
   points_spent_amount:500,naver_point:1000,credits_spent_amount:0,shipping_fee:3000,shipping_fee_discount_amount:0});
- await src('CAFE24_ITEM','pshsh0801','C1-01',{order_id:'C1',order_status:'N40',product_price:20000,option_price:0,quantity:1,additional_discount_price:1000,coupon_discount_price:1500});
- await src('CAFE24_ITEM','pshsh0801','C1-02',{order_id:'C1',order_status:'C40',product_price:10000,option_price:0,quantity:1,additional_discount_price:0,coupon_discount_price:500});
- await src('CAFE24_ITEM','pshsh0801','C5-01',{order_id:'C5',order_status:'R40',product_price:7000,option_price:0,quantity:1,refund_date:'2026-11-25T10:00:00+09:00'});
+ await src('CAFE24_ITEM','pshsh0801','20261105-0000001-01',{order_id:'20261105-0000001',order_status:'N40',product_price:20000,option_price:0,quantity:1,additional_discount_price:1000,coupon_discount_price:1500});
+ await src('CAFE24_ITEM','pshsh0801','20261105-0000001-02',{order_id:'20261105-0000001',order_status:'C40',product_price:10000,option_price:0,quantity:1,additional_discount_price:0,coupon_discount_price:500});
+ await src('CAFE24_ITEM','pshsh0801','20261020-0000005-01',{order_id:'20261020-0000005',order_status:'R40',product_price:7000,option_price:0,quantity:1,refund_date:'2026-11-25T10:00:00+09:00'});
  await d.exec(`insert into erp.kr_b2c_close_invoices(approval_number,seller_code,written_date,record_kind,supply_amount,vat_amount,gross_amount) values
   ('20261130-0000000001','EXT_SICOR','2026-11-30','original',100000,10000,110000),('20261115-0000000002','EXT_SICOR','2026-11-15','original',-50000,-5000,-55000);
   insert into erp.kr_b2c_ext_lines(seller_code,line_id,order_id,ordered_on,quantity,sale_amount,source_file_name) values('EXT_GROUPBUY','G1','G1','2026-11-14',1,100000,'가짜');`);

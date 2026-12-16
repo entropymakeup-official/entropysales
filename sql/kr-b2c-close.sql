@@ -22,10 +22,15 @@ insert into erp.kr_b2c_sellers(seller_code,seller_name,brand_text,type_code,note
  ('EXT_PIEONA','피어나(카카오스타일 직매입)','엔트로피','D','카카오스타일에 발행한 매출 세금계산서 금액. 사용자 결정 2026-12-15')
 on conflict (seller_code) do nothing;
 
+-- 지난 기간 보충(2026-12-16) 뒤 계산이 화면 제한(8초)을 넘지 않게: 반품 품목만 담은 부분 색인, 이지어드민 취소일 색인.
+create index if not exists kr_b2c_source_rows_cafe24_return_idx on erp.kr_b2c_source_rows(row_key)
+ where source_code='CAFE24_ITEM' and (data->>'order_status') like 'R%';
+create index if not exists kr_b2c_order_lines_canceled_idx on erp.kr_b2c_order_lines(canceled_on) where canceled_on is not null;
+
 -- 계산 본체(권한 확인 없음, 내부 전용). 화면은 public.get_kr_b2c_close(아래·kr-b2c-close-months.sql)로 부른다.
 create or replace function erp.kr_b2c_close_compute(p_month text) returns jsonb
-language plpgsql stable security definer set search_path='' as $$
-declare m0 date; m1 date; cafe_on boolean; settle_on boolean; ret_on boolean; result jsonb;
+language plpgsql stable security definer set search_path='' set plan_cache_mode='force_custom_plan' as $$
+declare m0 date; m1 date; cafe_on boolean; settle_on boolean; ret_on boolean; k0 text; k1 text; kr text; result jsonb;
 begin
  if p_month is null or p_month !~ '^20[0-9]{2}-(0[1-9]|1[0-2])$' then raise exception 'INVALID_MONTH'; end if;
  m0:=(p_month||'-01')::date; m1:=(m0+interval '1 month')::date;
@@ -35,6 +40,8 @@ begin
  cafe_on:=m0>=date '2025-04-01';
  settle_on:=m0>=date '2025-04-01';
  ret_on:=m0>=date '2026-11-01';
+ -- 원자료 키(카페24 주문·품목번호, 네이버 상품주문·주문번호)는 주문일 YYYYMMDD로 시작한다. 이지어드민과 같은 120일(반품은 1년) 창으로 좁힌다.
+ k0:=to_char(m0-120,'YYYYMMDD'); k1:=to_char(m1,'YYYYMMDD'); kr:=to_char(m0-365,'YYYYMMDD');
 
  with sel as (
   select s.seller_code,s.seller_name,s.type_code,
@@ -55,7 +62,7 @@ begin
   from ea e where e.seller_code in ('10051','10151','10072','10172') group by e.order_number
  ), settle as (
   select s.product_order_id,sum(s.pay_settle_amount) amt from erp.kr_b2c_naver_settlements s
-  where s.product_order_type='PROD_ORDER' group by s.product_order_id
+  where s.product_order_type='PROD_ORDER' and s.row_key>=k0 and s.row_key<k1 group by s.product_order_id
  ), facts as (
   -- 1) 위탁·공구 이지어드민 행(스마트스토어는 아래 2, 자사몰은 카페24 자료가 있는 달부터 아래 5)
   select x.channel,e.amt product,0::bigint discount,0::bigint points,0::bigint shipping,0::bigint returns,null::bigint supply,
@@ -90,6 +97,7 @@ begin
   select case d.store_code when 'entropy-smartstore' then '10051' else '10151' end,0,0,0,d.amt,0,null,0,0,'확정','확정'
   from (select s.store_code,s.order_id,sum(s.pay_settle_amount) amt,min(s.settle_basis_date) basis
         from erp.kr_b2c_naver_settlements s where s.product_order_type='DELIVERY' and s.store_code in ('entropy-smartstore','morandipark-smartstore')
+         and s.row_key>=k0 and s.row_key<k1
         group by s.store_code,s.order_id) d
   left join first_ship f on f.order_number=d.order_id
   where settle_on and coalesce(f.rec_on,d.basis)>=m0 and coalesce(f.rec_on,d.basis)<m1
@@ -125,23 +133,23 @@ begin
      sum(coalesce(it.coupon_discount_price,0)) filter(where coalesce(it.order_status,'') like 'C%') c_cp,
      sum(coalesce(it.additional_discount_price,0)) filter(where coalesce(it.order_status,'') not like 'C%') nc_add,
      min((it.shipped_date at time zone 'Asia/Seoul')::date) shipped_on
-    from erp.kr_b2c_cafe24_order_items it group by it.mall_id,it.order_id) i on i.mall_id=c.mall_id and i.order_id=c.order_id
-   where cafe_on and c.mall_id in ('pshsh0801','pshsh0821') and coalesce(c.paid,true)
+    from erp.kr_b2c_cafe24_order_items it where it.order_item_code>=k0 and it.order_item_code<k1 group by it.mall_id,it.order_id) i on i.mall_id=c.mall_id and i.order_id=c.order_id
+   where cafe_on and c.mall_id in ('pshsh0801','pshsh0821') and coalesce(c.paid,true) and c.order_id>=k0 and c.order_id<k1
   ) o
   where o.n_live>0 and o.rec_on>=m0 and o.rec_on<m1
   union all
-  -- 5b) 카페24 주문 자료가 없는 자사몰 주문(2026-10 이전 주문 등): 이지어드민 금액(임시)
+  -- 5b) 카페24 주문 자료가 없는 자사몰 주문(2025-04 이전 주문 등): 이지어드민 금액(임시)
   select e.seller_code,e.amt,0,0,0,0,null,1,1,'확정','확정'
   from ea e
   where cafe_on and e.seller_code in ('10072','10172') and e.rec_on>=m0 and e.rec_on<m1
-   and not exists(select 1 from erp.kr_b2c_cafe24_orders c where c.order_id=e.order_number)
+   and not exists(select 1 from erp.kr_b2c_source_rows c where c.source_code='CAFE24_ORDER' and c.row_key=e.order_number)
   union all
   -- 6) 자사몰 반품(반품 품목, 환불일 달)
   select case it.mall_id when 'pshsh0801' then '10072' else '10172' end,0,0,0,0,
    (coalesce(it.product_price,0)+coalesce(it.option_price,0))*coalesce(it.quantity,0)-coalesce(it.additional_discount_price,0)
     -coalesce(it.coupon_discount_price,0)-coalesce(it.app_item_discount_amount,0),null,0,0,'확정','확정'
   from erp.kr_b2c_cafe24_order_items it
-  where cafe_on and it.mall_id in ('pshsh0801','pshsh0821') and coalesce(it.order_status,'') like 'R%'
+  where cafe_on and it.mall_id in ('pshsh0801','pshsh0821') and it.order_item_code>=kr and it.order_item_code<k1 and it.order_status like 'R%'
    and it.refund_date is not null and (it.refund_date at time zone 'Asia/Seoul')::date>=m0 and (it.refund_date at time zone 'Asia/Seoul')::date<m1
   union all
   -- 7) 쿠팡 로켓그로스(ERP 일별 − 이지어드민 쿠팡, 주문일, 2025-04~2026-08). 관리 실적과 같은 계산, 임시.

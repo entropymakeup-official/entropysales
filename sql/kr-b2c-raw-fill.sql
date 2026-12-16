@@ -9,11 +9,16 @@
 --     금액 = (상품가 + 옵션가) × 수량(쿠폰·할인 빼기 전). 이지어드민 자사몰 금액보다 조금 낮게 잡힌다(2026-11 비교 약 3%).
 --     카페24 취소(C로 시작)는 취소 행, 반품 완료(R로 시작 + 환불·반품 확정일)는 환불액 = 금액.
 --  이지어드민에 같은 주문이 나중에 들어오면 조회(get_kr_b2c_sales)에서 보완 행을 쓰지 않는다. 자사몰 자동 행은 여기서도 지운다.
+--  매일 수집 뒤에는 최근 120일 주문(원자료 키 앞 8자리 = 주문일)만 본다(2026-12-16 지난 기간 보충 뒤 전체를 보면 3초 제한을 넘는다).
+--  전체 다시 채우기는 운영 SQL에서 erp.kr_b2c_fill_from_raw(true)로 한 번 부른다.
 begin;
 
-create or replace function erp.kr_b2c_fill_from_raw() returns jsonb
+drop function if exists erp.kr_b2c_fill_from_raw();
+
+create or replace function erp.kr_b2c_fill_from_raw(p_all boolean default false) returns jsonb
 language plpgsql security definer set search_path='' as $$
 declare n_new integer; n_changed integer; c_new integer; c_changed integer; c_removed integer;
+ since date:=case when p_all then date '2000-01-01' else (now() at time zone 'Asia/Seoul')::date-120 end;
 begin
  perform pg_advisory_xact_lock(26121501);
 
@@ -22,6 +27,7 @@ begin
   select s.product_order_id,max(s.order_id) order_id,sum(s.pay_settle_amount) amt,max(s.settle_basis_date) basis
   from erp.kr_b2c_naver_settlements s
   where s.store_code='entropy-smartstore' and s.product_order_type='PROD_ORDER' and s.product_order_id ~ '^[0-9]{6,30}$'
+   and s.row_key>=to_char(since,'YYYYMMDD')
   group by s.product_order_id
  ), src as (
   select s.product_order_id,s.order_id,(p.ordered_at at time zone 'Asia/Seoul')::date ordered_on,coalesce(p.product_id,'') product_id,
@@ -54,7 +60,7 @@ begin
    (coalesce(c.order_status,'') like 'R%' and (c.refund_date is not null or c.return_confirmed_date is not null)) returned,
    left(coalesce(c.order_status,''),60) status_text
   from erp.kr_b2c_cafe24_order_items c
-  where c.mall_id='pshsh0801' and c.order_date is not null
+  where c.mall_id='pshsh0801' and c.order_date is not null and c.order_item_code>=to_char(since,'YYYYMMDD')
    and c.order_item_code ~ '^[0-9A-Za-z_-]{1,40}$' and c.order_id ~ '^[0-9A-Za-z_-]{1,40}$'
    and not exists(select 1 from erp.kr_b2c_order_lines x where x.order_number=c.order_id)
  ), ins as (
@@ -78,10 +84,10 @@ create or replace function public.kr_b2c_fill_from_raw(p_key text) returns jsonb
 language plpgsql security definer set search_path='' as $$
 begin
  if not erp.b2c_sync_key_ok(p_key) then raise exception '자동 업데이트 열쇠가 맞지 않습니다.' using errcode='42501'; end if;
- return erp.kr_b2c_fill_from_raw();
+ return erp.kr_b2c_fill_from_raw(false);
 end; $$;
 
-revoke all on function erp.kr_b2c_fill_from_raw(), public.kr_b2c_fill_from_raw(text) from public, anon, authenticated;
+revoke all on function erp.kr_b2c_fill_from_raw(boolean), public.kr_b2c_fill_from_raw(text) from public, anon, authenticated;
 grant execute on function public.kr_b2c_fill_from_raw(text) to anon;
 
 commit;

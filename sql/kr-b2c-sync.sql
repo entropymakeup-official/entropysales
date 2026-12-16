@@ -29,6 +29,8 @@ create table if not exists erp.kr_b2c_source_changes (
  after_data jsonb not null,
  created_at timestamptz not null default now()
 );
+-- 원자료 키 앞 8자리가 주문일(YYYYMMDD)인 출처(카페24 품목·주문, 네이버 정산·상품주문)를 기간으로 좁혀 읽는다(2026-12-16 지난 기간 보충).
+create index if not exists kr_b2c_source_rows_code_key_idx on erp.kr_b2c_source_rows(source_code, row_key);
 create index if not exists kr_b2c_source_changes_key_idx on erp.kr_b2c_source_changes(source_code, account_code, row_key);
 create table if not exists erp.kr_b2c_sync_runs (
  run_id bigint generated always as identity primary key,
