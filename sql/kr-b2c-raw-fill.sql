@@ -1,6 +1,6 @@
 -- 국내 B2C: 이지어드민을 거치지 않은 주문을 매일 받는 원자료(자동 수집)로 채운다. 2026-12-15 사용자 승인.
 -- 2026-11-26경부터 엔트로피 스마트스토어·자사몰 주문이 이지어드민을 거치지 않고 파스토로 바로 간다(파스토 주문번호 smst_·cafe24_).
--- sql/kr-b2c.sql과 sql/kr-b2c-sync.sql을 먼저 설치한다. 자동 수집(tools/kr-b2c-sync.cjs)이 끝날 때마다 kr_b2c_fill_from_raw를 부른다.
+-- sql/kr-b2c.sql, sql/kr-b2c-sync.sql, sql/kr-b2c-typed.sql을 먼저 설치한다. 자동 수집(tools/kr-b2c-sync.cjs)이 끝날 때마다 kr_b2c_fill_from_raw를 부른다.
 --  1) 스마트스토어(엔트로피): 네이버 건별 정산(상품 행, 배송비 행 제외)을 상품주문번호별로 합해 kr_b2c_naver_lines(EXT_NAVER_SS)에 넣는다.
 --     금액 = 정산대상금액(pay_settle_amount) 합(2026-12-03 금액 기준). 주문일은 네이버 상품주문의 주문 시각(한국 날짜).
 --     정산이 아직 안 된 주문은 들어가지 않고, 정산되는 날 다음 수집 때 들어간다.
@@ -9,19 +9,25 @@
 --     금액 = (상품가 + 옵션가) × 수량(쿠폰·할인 빼기 전). 이지어드민 자사몰 금액보다 조금 낮게 잡힌다(2026-11 비교 약 3%).
 --     카페24 취소(C로 시작)는 취소 행, 반품 완료(R로 시작 + 환불·반품 확정일)는 환불액 = 금액.
 --  이지어드민에 같은 주문이 나중에 들어오면 조회(get_kr_b2c_sales)에서 보완 행을 쓰지 않는다. 자사몰 자동 행은 여기서도 지운다.
+--  매일 수집 뒤에는 최근 120일 주문(원자료 키 앞 8자리 = 주문일)만 본다(2026-12-16 지난 기간 보충 뒤 전체를 보면 3초 제한을 넘는다).
+--  전체 다시 채우기는 운영 SQL에서 erp.kr_b2c_fill_from_raw(true)로 한 번 부른다.
 begin;
 
-create or replace function erp.kr_b2c_fill_from_raw() returns jsonb
+drop function if exists erp.kr_b2c_fill_from_raw();
+
+create or replace function erp.kr_b2c_fill_from_raw(p_all boolean default false) returns jsonb
 language plpgsql security definer set search_path='' as $$
 declare n_new integer; n_changed integer; c_new integer; c_changed integer; c_removed integer;
+ since date:=case when p_all then date '2000-01-01' else (now() at time zone 'Asia/Seoul')::date-120 end;
 begin
  perform pg_advisory_xact_lock(26121501);
 
  -- 1) 스마트스토어
  with s as (
   select s.product_order_id,max(s.order_id) order_id,sum(s.pay_settle_amount) amt,max(s.settle_basis_date) basis
-  from erp.kr_b2c_naver_settlements s
+  from erp.kr_b2c_naver_settle_tab s
   where s.store_code='entropy-smartstore' and s.product_order_type='PROD_ORDER' and s.product_order_id ~ '^[0-9]{6,30}$'
+   and s.row_key>=to_char(since,'YYYYMMDD')
   group by s.product_order_id
  ), src as (
   select s.product_order_id,s.order_id,(p.ordered_at at time zone 'Asia/Seoul')::date ordered_on,coalesce(p.product_id,'') product_id,
@@ -53,8 +59,8 @@ begin
    (coalesce(c.canceled,false) or coalesce(c.order_status,'') like 'C%') canceled,
    (coalesce(c.order_status,'') like 'R%' and (c.refund_date is not null or c.return_confirmed_date is not null)) returned,
    left(coalesce(c.order_status,''),60) status_text
-  from erp.kr_b2c_cafe24_order_items c
-  where c.mall_id='pshsh0801' and c.order_date is not null
+  from erp.kr_b2c_cafe24_item_tab c
+  where c.mall_id='pshsh0801' and c.order_date is not null and c.order_item_code>=to_char(since,'YYYYMMDD')
    and c.order_item_code ~ '^[0-9A-Za-z_-]{1,40}$' and c.order_id ~ '^[0-9A-Za-z_-]{1,40}$'
    and not exists(select 1 from erp.kr_b2c_order_lines x where x.order_number=c.order_id)
  ), ins as (
@@ -78,10 +84,10 @@ create or replace function public.kr_b2c_fill_from_raw(p_key text) returns jsonb
 language plpgsql security definer set search_path='' as $$
 begin
  if not erp.b2c_sync_key_ok(p_key) then raise exception '자동 업데이트 열쇠가 맞지 않습니다.' using errcode='42501'; end if;
- return erp.kr_b2c_fill_from_raw();
+ return erp.kr_b2c_fill_from_raw(false);
 end; $$;
 
-revoke all on function erp.kr_b2c_fill_from_raw(), public.kr_b2c_fill_from_raw(text) from public, anon, authenticated;
+revoke all on function erp.kr_b2c_fill_from_raw(boolean), public.kr_b2c_fill_from_raw(text) from public, anon, authenticated;
 grant execute on function public.kr_b2c_fill_from_raw(text) to anon;
 
 commit;
