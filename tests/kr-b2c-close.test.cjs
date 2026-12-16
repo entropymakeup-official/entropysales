@@ -15,7 +15,7 @@ async function db(){
   create table erp.sales_channel_daily_metric(order_channel_id bigint not null,metric_on date not null,our_sales_amount numeric,order_count integer,cancel_count integer,sold_quantity integer,return_amount numeric);
   create function erp.b2c_sync_key_ok(p_key text) returns boolean language sql stable security definer set search_path='' as $$
    select coalesce(length(p_key) between 32 and 200,false) and exists(select 1 from erp.b2c_sync_keys k where k.is_active and k.key_hash=encode(sha256(convert_to(p_key,'UTF8')),'hex'));$$;`);
- for(const f of ['kr-b2c.sql','kr-b2c-sync.sql','kr-b2c-cafe24-order.sql','kr-b2c-close-invoices.sql','kr-b2c-close.sql','kr-b2c-close-months.sql'])await d.exec(sql(f));
+ for(const f of ['kr-b2c.sql','kr-b2c-sync.sql','kr-b2c-cafe24-order.sql','kr-b2c-typed.sql','kr-b2c-close-invoices.sql','kr-b2c-close.sql','kr-b2c-close-months.sql'])await d.exec(sql(f));
  return d;
 }
 

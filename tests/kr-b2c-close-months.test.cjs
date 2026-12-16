@@ -17,7 +17,7 @@ async function db(){
   create table erp.sales_channel_daily_metric(order_channel_id bigint not null,metric_on date not null,our_sales_amount numeric,order_count integer,cancel_count integer,sold_quantity integer,return_amount numeric);
   create function erp.b2c_sync_key_ok(p_key text) returns boolean language sql stable security definer set search_path='' as $$
    select coalesce(length(p_key) between 32 and 200,false) and exists(select 1 from erp.b2c_sync_keys k where k.is_active and k.key_hash=encode(sha256(convert_to(p_key,'UTF8')),'hex'));$$;`);
- for(const f of ['kr-b2c.sql','kr-b2c-sync.sql','kr-b2c-cafe24-order.sql','kr-b2c-close-invoices.sql','kr-b2c-close.sql','kr-b2c-close-months.sql'])await d.exec(sql(f));
+ for(const f of ['kr-b2c.sql','kr-b2c-sync.sql','kr-b2c-cafe24-order.sql','kr-b2c-typed.sql','kr-b2c-close-invoices.sql','kr-b2c-close.sql','kr-b2c-close-months.sql'])await d.exec(sql(f));
  // 가짜 세금계산서(실제 금액 아님)
  await d.exec(`insert into erp.kr_b2c_close_invoices(approval_number,seller_code,written_date,record_kind,supply_amount,vat_amount,gross_amount) values
   ('20261015-0000000001','EXT_SICOR','2026-10-15','original',100000,10000,110000),('20261110-0000000002','EXT_SICOR','2026-11-10','original',20000,2000,22000);`);

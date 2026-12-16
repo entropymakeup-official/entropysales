@@ -1,6 +1,6 @@
 -- 국내 B2C 결산 매출 2단계: 한 달 채널별 결산 금액 계산(열린 달, 2026-12-15).
 -- 설계: docs/superpowers/specs/2026-12-15-kr-b2c-close-revenue-design.md 1·3·4절.
--- kr-b2c.sql, kr-b2c-sync.sql, kr-b2c-cafe24-order.sql, kr-b2c-close-invoices.sql 다음에 적용한다.
+-- kr-b2c.sql, kr-b2c-sync.sql, kr-b2c-cafe24-order.sql, kr-b2c-typed.sql, kr-b2c-close-invoices.sql 다음에 적용한다.
 --
 -- 인식 월
 --  * 이지어드민 행: 배송일(shipped_at). 배송일이 없으면 주문일로 잡고 '임시'.
@@ -22,9 +22,8 @@ insert into erp.kr_b2c_sellers(seller_code,seller_name,brand_text,type_code,note
  ('EXT_PIEONA','피어나(카카오스타일 직매입)','엔트로피','D','카카오스타일에 발행한 매출 세금계산서 금액. 사용자 결정 2026-12-15')
 on conflict (seller_code) do nothing;
 
--- 지난 기간 보충(2026-12-16) 뒤 계산이 화면 제한(8초)을 넘지 않게: 반품 품목만 담은 부분 색인, 이지어드민 취소일 색인.
-create index if not exists kr_b2c_source_rows_cafe24_return_idx on erp.kr_b2c_source_rows(row_key)
- where source_code='CAFE24_ITEM' and (data->>'order_status') like 'R%';
+-- 지난 기간 보충(2026-12-16) 뒤 계산이 화면 제한(8초)을 넘지 않게: 카페24·네이버 정산은 형식 표(kr-b2c-typed.sql)에서 읽고, 이지어드민 취소일 색인.
+drop index if exists erp.kr_b2c_source_rows_cafe24_return_idx;
 create index if not exists kr_b2c_order_lines_canceled_idx on erp.kr_b2c_order_lines(canceled_on) where canceled_on is not null;
 
 -- 계산 본체(권한 확인 없음, 내부 전용). 화면은 public.get_kr_b2c_close(아래·kr-b2c-close-months.sql)로 부른다.
@@ -61,7 +60,7 @@ begin
   select e.order_number,min(e.rec_on) rec_on,min(e.rec_on) filter(where not e.no_ship) shipped_on
   from ea e where e.seller_code in ('10051','10151','10072','10172') group by e.order_number
  ), settle as (
-  select s.product_order_id,sum(s.pay_settle_amount) amt from erp.kr_b2c_naver_settlements s
+  select s.product_order_id,sum(s.pay_settle_amount) amt from erp.kr_b2c_naver_settle_tab s
   where s.product_order_type='PROD_ORDER' and s.row_key>=k0 and s.row_key<k1 group by s.product_order_id
  ), facts as (
   -- 1) 위탁·공구 이지어드민 행(스마트스토어는 아래 2, 자사몰은 카페24 자료가 있는 달부터 아래 5)
@@ -96,7 +95,7 @@ begin
   -- 3) 스마트스토어 배송비(정산 배송비 행, 주문 첫 출고일 달)
   select case d.store_code when 'entropy-smartstore' then '10051' else '10151' end,0,0,0,d.amt,0,null,0,0,'확정','확정'
   from (select s.store_code,s.order_id,sum(s.pay_settle_amount) amt,min(s.settle_basis_date) basis
-        from erp.kr_b2c_naver_settlements s where s.product_order_type='DELIVERY' and s.store_code in ('entropy-smartstore','morandipark-smartstore')
+        from erp.kr_b2c_naver_settle_tab s where s.product_order_type='DELIVERY' and s.store_code in ('entropy-smartstore','morandipark-smartstore')
          and s.row_key>=k0 and s.row_key<k1
         group by s.store_code,s.order_id) d
   left join first_ship f on f.order_number=d.order_id
@@ -125,7 +124,7 @@ begin
     coalesce(c.shipping_fee,0)-coalesce(c.shipping_fee_discount_amount,0)-coalesce(c.coupon_shipping_fee_amount,0) ship,
     coalesce(i.c_gross,0) c_gross,coalesce(i.c_cp,0) c_cp,coalesce(i.nc_add,0) nc_add,coalesce(i.n_items,0) n_items,coalesce(i.n_live,0) n_live,
     least(f.shipped_on,i.shipped_on) rec_on
-   from erp.kr_b2c_cafe24_orders c
+   from erp.kr_b2c_cafe24_order_tab c
    left join first_ship f on f.order_number=c.order_id
    left join (select it.mall_id,it.order_id,count(*) n_items,
      count(*) filter(where coalesce(it.order_status,'') not like 'C%') n_live,
@@ -133,7 +132,7 @@ begin
      sum(coalesce(it.coupon_discount_price,0)) filter(where coalesce(it.order_status,'') like 'C%') c_cp,
      sum(coalesce(it.additional_discount_price,0)) filter(where coalesce(it.order_status,'') not like 'C%') nc_add,
      min((it.shipped_date at time zone 'Asia/Seoul')::date) shipped_on
-    from erp.kr_b2c_cafe24_order_items it where it.order_item_code>=k0 and it.order_item_code<k1 group by it.mall_id,it.order_id) i on i.mall_id=c.mall_id and i.order_id=c.order_id
+    from erp.kr_b2c_cafe24_item_tab it where it.order_item_code>=k0 and it.order_item_code<k1 group by it.mall_id,it.order_id) i on i.mall_id=c.mall_id and i.order_id=c.order_id
    where cafe_on and c.mall_id in ('pshsh0801','pshsh0821') and coalesce(c.paid,true) and c.order_id>=k0 and c.order_id<k1
   ) o
   where o.n_live>0 and o.rec_on>=m0 and o.rec_on<m1
@@ -142,13 +141,13 @@ begin
   select e.seller_code,e.amt,0,0,0,0,null,1,1,'확정','확정'
   from ea e
   where cafe_on and e.seller_code in ('10072','10172') and e.rec_on>=m0 and e.rec_on<m1
-   and not exists(select 1 from erp.kr_b2c_source_rows c where c.source_code='CAFE24_ORDER' and c.row_key=e.order_number)
+   and not exists(select 1 from erp.kr_b2c_cafe24_order_tab c where c.order_id=e.order_number)
   union all
   -- 6) 자사몰 반품(반품 품목, 환불일 달)
   select case it.mall_id when 'pshsh0801' then '10072' else '10172' end,0,0,0,0,
    (coalesce(it.product_price,0)+coalesce(it.option_price,0))*coalesce(it.quantity,0)-coalesce(it.additional_discount_price,0)
     -coalesce(it.coupon_discount_price,0)-coalesce(it.app_item_discount_amount,0),null,0,0,'확정','확정'
-  from erp.kr_b2c_cafe24_order_items it
+  from erp.kr_b2c_cafe24_item_tab it
   where cafe_on and it.mall_id in ('pshsh0801','pshsh0821') and it.order_item_code>=kr and it.order_item_code<k1 and it.order_status like 'R%'
    and it.refund_date is not null and (it.refund_date at time zone 'Asia/Seoul')::date>=m0 and (it.refund_date at time zone 'Asia/Seoul')::date<m1
   union all

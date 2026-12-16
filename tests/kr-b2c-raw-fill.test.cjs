@@ -15,7 +15,7 @@ async function db(){
   create table erp.sales_channel_daily_metric(order_channel_id bigint not null,metric_on date not null,our_sales_amount numeric,order_count integer,cancel_count integer,sold_quantity integer,return_amount numeric);
   create function erp.b2c_sync_key_ok(p_key text) returns boolean language sql stable security definer set search_path='' as $$
    select coalesce(length(p_key) between 32 and 200,false) and exists(select 1 from erp.b2c_sync_keys k where k.is_active and k.key_hash=encode(sha256(convert_to(p_key,'UTF8')),'hex'));$$;`);
- for(const f of ['kr-b2c.sql','kr-b2c-sync.sql','kr-b2c-raw-fill.sql'])await d.exec(fs.readFileSync(path.join(__dirname,'../sql',f),'utf8'));
+ for(const f of ['kr-b2c.sql','kr-b2c-sync.sql','kr-b2c-typed.sql','kr-b2c-raw-fill.sql'])await d.exec(fs.readFileSync(path.join(__dirname,'../sql',f),'utf8'));
  await d.query('insert into erp.b2c_sync_keys(key_hash) values($1)',[crypto.createHash('sha256').update(KEY).digest('hex')]);
  return d;
 }
@@ -92,5 +92,10 @@ test('kr_b2c_fill_from_raw: 스마트스토어 정산·자사몰 품목을 이�
   assert.equal((await d.query('select erp.kr_b2c_fill_from_raw() r')).rows[0].r.cafe24.new,0,'120일 전 주문은 평소에 안 봄');
   assert.equal((await d.query('select erp.kr_b2c_fill_from_raw(true) r')).rows[0].r.cafe24.new,1,'전체 다시 채우기');
   assert.equal((await d.query(`select ordered_on::text o from erp.kr_b2c_ext_lines where line_id='20250410-0000OLD-01'`)).rows[0].o,'2025-04-10');
+  // 형식 표는 원자료가 바뀌거나 지워지면 따라간다.
+  await d.query(`update erp.kr_b2c_source_rows set data=jsonb_set(data,'{quantity}','5') where row_key='20250410-0000OLD-01'`);
+  assert.equal((await d.query(`select quantity::int q from erp.kr_b2c_cafe24_item_tab where order_item_code='20250410-0000OLD-01'`)).rows[0].q,5);
+  await d.query(`delete from erp.kr_b2c_source_rows where row_key='20250410-0000OLD-01'`);
+  assert.equal((await d.query(`select count(*)::int n from erp.kr_b2c_cafe24_item_tab where order_item_code='20250410-0000OLD-01'`)).rows[0].n,0);
  }finally{await d.close();}
 });
