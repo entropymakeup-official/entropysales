@@ -24,6 +24,8 @@ on conflict (seller_code) do nothing;
 
 -- 지난 기간 보충(2026-12-16) 뒤 계산이 화면 제한(8초)을 넘지 않게: 카페24·네이버 정산은 형식 표(kr-b2c-typed.sql)에서 읽고, 이지어드민 취소일 색인.
 drop index if exists erp.kr_b2c_source_rows_cafe24_return_idx;
+create index if not exists kr_b2c_order_lines_close_idx on erp.kr_b2c_order_lines(ordered_on)
+ include (seller_code, order_number, order_detail_number, shipped_at, cs_text, sale_amount, refund_amount);
 create index if not exists kr_b2c_order_lines_canceled_idx on erp.kr_b2c_order_lines(canceled_on) where canceled_on is not null;
 
 -- 계산 본체(권한 확인 없음, 내부 전용). 화면은 public.get_kr_b2c_close(아래·kr-b2c-close-months.sql)로 부른다.
@@ -42,7 +44,7 @@ begin
  -- 원자료 키(카페24 주문·품목번호, 네이버 상품주문·주문번호)는 주문일 YYYYMMDD로 시작한다. 이지어드민과 같은 120일(반품은 1년) 창으로 좁힌다.
  k0:=to_char(m0-120,'YYYYMMDD'); k1:=to_char(m1,'YYYYMMDD'); kr:=to_char(m0-365,'YYYYMMDD');
 
- with sel as (
+ with sel as not materialized (
   select s.seller_code,s.seller_name,s.type_code,
    case s.seller_code when 'EXT_NAVER_SS' then '10051' when 'EXT_CAFE_ENTROPY' then '10072' when 'EXT_MUSINSA_MFS' then '10052'
     when 'EXT_MUSINSA_MORANDI' then '10152' when 'EXT_GROUPBUY' then '10096' when '10081' then 'EXT_KAKAO_GIFT' else s.seller_code end channel,
@@ -55,6 +57,8 @@ begin
    l.sale_amount-case when l.cs_text like '배송전 부분%' then l.refund_amount else 0 end amt
   from erp.kr_b2c_order_lines l
   where l.ordered_on>=m0-120 and l.ordered_on<m1 and l.cs_text not like '배송전 전체%'
+   -- 그 달 출고분 + 주문 단위 금액용 스마트스토어·자사몰 주문만(첫 출고일 계산)
+   and (l.seller_code in ('10051','10151','10072','10172') or coalesce(l.shipped_at::date,l.ordered_on)>=m0)
  ), first_ship as (
   -- 주문 단위 금액을 붙일 주문별 첫 출고일(스마트스토어·자사몰)
   select e.order_number,min(e.rec_on) rec_on,min(e.rec_on) filter(where not e.no_ship) shipped_on
