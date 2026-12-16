@@ -1,0 +1,152 @@
+const {test}=require('node:test');const assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path');
+const {PGlite}=require('@electric-sql/pglite');
+
+// 가짜 자료(실제 주문·수량 아님). 원본 표는 필요한 칸만 만든다.
+const FIXTURE=`create role anon;create role authenticated;create schema auth;create schema erp;
+ create function auth.uid() returns uuid language sql as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
+ create function auth.jwt() returns jsonb language sql stable as $$select coalesce(nullif(current_setting('request.jwt.claims',true),''),'{}')::jsonb$$;
+ grant usage on schema auth to authenticated;grant execute on function auth.jwt(),auth.uid() to authenticated;
+ create table erp.kr_b2c_sellers(seller_code text primary key,seller_name text,brand_text text,type_code text);
+ create table erp.kr_b2c_order_lines(seller_code text,order_number text,order_detail_number text,cs_text text default '',is_gift boolean default false,barcode text,product_name text,product_qty integer,ordered_on date);
+ create table erp.kr_b2c_naver_lines(product_order_id text,order_id text,seller_code text,ordered_on date,product_id text,product_name text,quantity integer);
+ create table erp.kr_b2c_ext_lines(seller_code text,line_id text,order_id text,ordered_on date,product_code text,product_name text,quantity integer,canceled boolean default false);
+ create table erp.common_order_channel(order_channel_id bigint primary key,channel_code text);
+ create table erp.sales_channel_product_daily(order_channel_id bigint,metric_on date,product_line_text text,option_text text,quantity integer);
+ create table erp.sales_channel_daily_metric(order_channel_id bigint,metric_on date,sold_quantity integer);
+ create table erp.sales_channel_order(channel_order_id bigint primary key,order_channel_id bigint,sales_on date,is_canceled boolean,record_state_code text);
+ create table erp.sales_channel_order_line(channel_order_id bigint,external_sku text,product_name_snapshot text,quantity numeric,is_canceled boolean);
+ create table erp.kr_b2c_fassto_outbounds(account_code text,slip_no text,shop_name text,work_status text,out_date date);
+ create table erp.kr_b2c_fassto_outbound_items(account_code text,slip_no text,product_code text,quantity bigint);
+ create table public.products(name text,barcode text,cat text);
+ create table public.customers(id uuid primary key default gen_random_uuid(),name text,country text);
+ create table public.invoices(id uuid primary key default gen_random_uuid(),customer text,order_date date,status text);
+ create table public.invoice_items(invoice_id uuid,name text,barcode text,sales_type text,qty numeric);
+ create table public.consignment_settlements(customer_id uuid,month date,sold_qty integer);
+ create table public.logistics_fassto_stock(product_code text,barcode text,available_qty integer);
+ create table public.logistics_fassto_sync(kind_code text,synced_at timestamptz,error_text text default '');
+ insert into public.products values('참 틴트 #2340C 루비참','8800000000001','틴트'),('참 틴트 #2341C 오팔참','8800000000002','틴트'),
+  ('브로우 컬러 애쉬 브라운 (리뉴얼)','8800000000003','브로우'),('브로우 컬러 #애쉬 브라운 (구버전)','8800000000004','브로우'),
+  ('엔트로피 튤 글로스 샴페인 컬렉션 #2340C 벨리니','8800000000005','글로스');
+ insert into erp.kr_b2c_sellers values('10072','자사몰','엔트로피','A'),('10096','공동구매','엔트로피','B'),('10184','올리브영(셀아웃)','엔트로피','D'),
+  ('10088','하이퍼케이프',null,'D'),('10094','시딩(엔트로피)','엔트로피','N'),('10098','재고이동_시코르','엔트로피','N'),('10091','재고이동_아마존FBA',null,'N'),
+  ('10380','큐텐_일본',null,'X'),('10082','해외거래처',null,'X'),('10053','쿠팡','엔트로피','A'),('EXT_NAVER_SS','스마트스토어(보완)','엔트로피','A'),('EXT_MUSINSA_MFS','무신사 MFS','엔트로피','A');
+ insert into erp.kr_b2c_order_lines values
+  ('10072','A1','A1-1','',false,'8800000000001-v5','참 틴트 루비참',3,'2026-11-03'),
+  ('10072','A1','A1-2','',true,'8800000000002','오팔참 증정',1,'2026-11-03'),
+  ('10072','A2','A2-1','배송전 전체 취소',false,'8800000000001','참 틴트',5,'2026-11-04'),
+  ('10072','A3','A3-1','',false,'8800000000004','브로우 컬러 구버전',2,'2026-11-10'),
+  ('10072','A4','A4-1','',false,'8800000000003','브로우 컬러 리뉴얼',4,'2026-10-06'),
+  ('10096','B1','B1-1','',false,'8800000000001','참 틴트',7,'2026-11-05'),
+  ('10184','D1','D1-1','',false,'8800000000002','참 틴트',20,'2026-11-06'),
+  ('10088','H1','H1-1','',false,'8800000000002','참 틴트',30,'2026-11-06'),
+  ('10094','S1','S1-1','',false,'8800000000001','참 틴트',6,'2026-11-07'),
+  ('10098','T1','T1-1','',false,'8800000000001','참 틴트',9,'2026-11-07'),
+  ('10091','T2','T2-1','',false,'8800000000001','참 틴트',50,'2026-11-07'),
+  ('10380','Q1','Q1-1','',false,'8800000000001','참 틴트',2,'2026-11-08'),
+  ('10082','X1','X1-1','',false,'8800000000001','참 틴트',40,'2026-11-08'),
+  ('10053','C1','C1-1','',false,'8800000000001','참 틴트',1,'2026-08-01'),
+  ('10072','Z1','Z1-1','',false,'9999','엔트로피 버블클렌저',8,'2026-11-09');
+ insert into erp.kr_b2c_naver_lines values('PO1','N1','EXT_NAVER_SS','2026-11-11','111','참 틴트 #2341C',2),('PO2','A1','EXT_NAVER_SS','2026-11-11','111','참 틴트',9);
+ insert into erp.kr_b2c_ext_lines values('EXT_MUSINSA_MFS','M1','M1','2026-11-12','ETP1','해핑 헤어 집게핀',3,false),('EXT_MUSINSA_MFS','M2','M2','2026-11-12','ETP2','브로우 컬러',4,true);
+ insert into erp.common_order_channel values(1,'OLIVEYOUNG'),(2,'CAFE24'),(3,'COUPANG'),(4,'AMAZON'),(5,'TIKTOK');
+ insert into erp.sales_channel_product_daily values(1,'2026-10-20','참 틴트','C5 엠버참',11),(2,'2026-10-20','참 틴트','루비참',99);
+ insert into erp.sales_channel_daily_metric values(3,'2026-08-01',10),(3,'2026-09-01',10);
+ insert into erp.sales_channel_order values(1,4,'2026-11-02',false,'posted'),(2,5,'2026-11-02',false,'posted'),(3,4,'2026-11-02',true,'posted'),(4,4,'2026-11-02',false,'draft');
+ insert into erp.sales_channel_order_line values(1,'FBA8800000000001','Charm Tint Ruby',2,false),(1,'X9','x',1,true),(2,'EP-1','CHARM TINT #2341C Opal Charm',5,false),(3,'FBA8800000000001','c',7,false),(4,'FBA8800000000001','c',7,false);
+ insert into public.customers(name,country) values('해외상사','Japan'),('국내상사','South Korea');
+ insert into public.invoices(id,customer,order_date,status) values('00000000-0000-0000-0000-00000000000a','해외상사','2026-11-15','Paid'),('00000000-0000-0000-0000-00000000000b','국내상사','2026-11-16','Ordered'),('00000000-0000-0000-0000-00000000000c','해외상사','2026-11-17','Cancelled');
+ insert into public.invoice_items values('00000000-0000-0000-0000-00000000000a','참 틴트 오팔참','8800000000002','Paid',100),('00000000-0000-0000-0000-00000000000a','참 틴트','8800000000001','FOC',10),
+  ('00000000-0000-0000-0000-00000000000a','참 틴트','8800000000001','Lost',3),('00000000-0000-0000-0000-00000000000b','참 틴트','8800000000001','Paid',12),('00000000-0000-0000-0000-00000000000c','참 틴트','8800000000001','Paid',999);
+ insert into public.consignment_settlements select id,'2026-11-01',15 from public.customers where name='국내상사';
+ insert into erp.kr_b2c_fassto_outbounds values('a','S1','다이소 남사센터','DONE','2026-11-18'),('a','S2','다이소 부산센터','CANCEL',null);
+ insert into erp.kr_b2c_fassto_outbound_items values('a','S1','F1',24),('a','S2','F1',99);
+ insert into public.logistics_fassto_stock values('F1','8800000000001',500),('F2','8800000000003',40);
+ insert into public.logistics_fassto_sync values('stock','2026-12-16 01:00+00','');`;
+
+async function db(){const d=new PGlite();await d.exec(FIXTURE);await d.exec(fs.readFileSync(path.join(__dirname,'../sql/product-sales.sql'),'utf8'));return d;}
+const asUser=async(d,email)=>{await d.exec(`set role authenticated;select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false),
+ set_config('request.jwt.claims','${JSON.stringify({email})}',false);`);};
+
+test('product_sales_line·color·guess: 라인과 색상을 나누고 구버전·리뉴얼은 같은 색으로',async()=>{
+ const d=await db();
+ try{
+  const q=async s=>(await d.query(s)).rows[0];
+  const cases=[['참 틴트 #2340C 루비참','참 틴트','2340C 루비참'],['엔트로피 참 틴트 스무디 에디션(영어ver) #구아바 슬라이스','참 틴트 스무디 에디션','구아바 슬라이스'],
+   ['브로우 컬러 #애쉬 브라운 (구버전)','브로우 컬러','애쉬 브라운'],['브로우 컬러 애쉬 브라운 (리뉴얼)','브로우 컬러','애쉬 브라운'],
+   ['원유즈 브로우 블리치 (리뉴얼)','원-유즈 브로우 블리치',''],['엔트로피 튤 글로스 GWP 바디캡 #No.1 [포장완료]','튤 글로스 GWP 바디캡','No.1'],
+   ['참 틴트 스무디 에디션 #피치 아일랜드 (아이멧유 ver.)','참 틴트 스무디 에디션','피치 아일랜드'],['모란디파크 막수밤','모란디파크 막수밤','']];
+  for(const [n,l,c] of cases){const r=await q(`select erp.product_sales_line('${n}') l,erp.product_sales_color('${n}') c`);assert.deepEqual([r.l,r.c],[l,c],n);}
+  for(const [n,l] of [['CHARM TINT Blurry Base Line','참 틴트'],['Charm Tint Smoothie Edition','참 틴트 스무디 에디션'],['엔트로피 원-유즈 브로우 블리치','원-유즈 브로우 블리치'],
+   ['Brow Color Ash Brown','브로우 컬러'],['SLIDE UP DOUGH CHEEK','슬라이드 업 도우 치크'],['해핑 헤어 집게핀',null]])
+   assert.equal((await q(`select erp.product_sales_guess('${n}') g`)).g,l,n);
+ }finally{await d.close();}
+});
+
+test('product_sales_refresh: 소비자 판매·거래처 발주·무상 출고·제외로 나눠 세고 품목을 묶는다',async()=>{
+ const d=await db();
+ try{
+  const rows=(await d.query(`select ch,kind,grp,line,color,mapped,sum(qty)::int q from erp.product_sales_daily group by 1,2,3,4,5,6 order by 1,4,5`)).rows;
+  const get=(ch,kind,line)=>rows.filter(r=>r.ch===ch&&r.kind===kind&&(line===undefined||r.line===line)).reduce((s,r)=>s+r.q,0);
+  assert.equal(get('10072','consumer','참 틴트'),3,'취소 제외, 바코드 버전 표시 떼고 연결');
+  assert.equal(get('10072','consumer','브로우 컬러'),6,'구버전·리뉴얼은 같은 라인');
+  assert.deepEqual(rows.filter(r=>r.ch==='10072'&&r.line==='브로우 컬러').map(r=>r.color),['애쉬 브라운'],'구버전·리뉴얼은 같은 색');
+  assert.equal(get('10072:gift','free'),1,'증정 표시 행은 무상 출고');
+  assert.equal(get('10096','consumer'),7);
+  assert.equal(get('10184','order'),20,'D 유형 = 매장 입고');
+  assert.equal(get('10088','excluded'),30,'하이퍼케이프는 인보이스로 셈');
+  assert.equal(get('10094','free'),6);assert.equal(get('10098','order'),9,'재고이동_시코르 = 매장 입고');
+  assert.equal(get('10091','excluded'),50);assert.equal(get('10380','consumer'),2,'큐텐 = 해외 B2C');assert.equal(get('10082','excluded'),40);
+  assert.equal(get('EXT_NAVER_SS','consumer'),2,'이지어드민에 같은 주문이 있는 보완 행은 뺀다');
+  const naver=rows.find(r=>r.ch==='EXT_NAVER_SS');assert.deepEqual([naver.line,naver.color,naver.mapped],['참 틴트','2341C 오팔참',true],'색상 번호로 연결');
+  assert.equal(get('EXT_MUSINSA_MFS','consumer'),3,'취소된 보완 행 제외');
+  assert.equal(rows.find(r=>r.ch==='EXT_MUSINSA_MFS').line,'(미연결) 해핑 헤어 집게핀');
+  const zz=rows.find(r=>r.line?.includes('버블클렌저'));assert.equal(zz.mapped,false);
+  assert.equal(get('ERP:OLIVEYOUNG','consumer'),11);assert.equal(rows.find(r=>r.ch==='ERP:OLIVEYOUNG').color,'C5 엠버참');
+  assert.equal(get('ERP:CAFE24','excluded'),99,'ERP 온라인은 대조용');
+  assert.equal(get('ERP_COUPANG_RG','consumer'),9,'로켓그로스 = ERP 쿠팡 − 이지어드민 쿠팡, 2026-08-31까지');
+  assert.equal(rows.find(r=>r.ch==='ERP_COUPANG_RG').line,null,'품목 구분 없음');
+  assert.equal(get('AMAZON','consumer','참 틴트'),2,'FBA 떼고 바코드, 취소·draft 제외');
+  const tt=rows.find(r=>r.ch==='TIKTOK');assert.deepEqual([tt.line,tt.color,tt.mapped,tt.q],['참 틴트','2341C 오팔참',true,5]);
+  assert.equal(get('INV:해외상사','order'),100);assert.equal(rows.find(r=>r.ch==='INV:해외상사').grp,'해외 B2B');
+  assert.equal(get('INV:국내상사','order'),12);assert.equal(rows.find(r=>r.ch==='INV:국내상사').grp,'국내 B2B');
+  assert.equal(get('INV:해외상사:free','free'),10);assert.equal(get('INV:해외상사:lost','excluded'),3);
+  assert.equal(rows.filter(r=>r.q===999).length,0,'취소 인보이스 제외');
+  assert.equal(get('CONSIGN:국내상사','consumer'),15);
+  assert.equal(get('FASSTO:DAISO','order','참 틴트'),24,'파스토 상품코드 → 재고 표 바코드, 완료 출고만');
+  // 다시 돌려도 겹치지 않는다
+  const before=(await d.query('select sum(qty)::int s,count(*)::int n from erp.product_sales_daily')).rows[0];
+  await d.query(`select erp.product_sales_refresh('2026-11-01','2026-11-30')`);
+  assert.deepEqual((await d.query('select sum(qty)::int s,count(*)::int n from erp.product_sales_daily')).rows[0],before);
+ }finally{await d.close();}
+});
+
+test('get_product_sales: 회사 계정만, 기간·비교 기간·채널 목록·재고',async()=>{
+ const d=await db();
+ try{
+  await asUser(d,'staff@entropymakeup.com');
+  const r=(await d.query(`select public.get_product_sales('2026-11-01','2026-11-30','2026-10-01','2026-10-31') r`)).rows[0].r;
+  const ch=Object.fromEntries(r.channels.map(c=>[c.ch+'|'+c.kind,c]));
+  assert.equal(ch['10072|consumer'].qty,13);assert.equal(ch['10072|consumer'].nomap,8);
+  assert.equal(ch['ERP:OLIVEYOUNG|consumer'].qty,0,'기간 밖이면 0이어도 목록에는 나온다');assert.equal(ch['ERP:OLIVEYOUNG|consumer'].last,'2026-10-20');
+  assert.equal(ch['ERP_COUPANG_RG|consumer'].last,'2026-08-01');
+  assert.ok(r.items.every(x=>x[0]!=='excluded'&&x[2]!==null));
+  assert.ok(r.items.some(x=>x[1]==='10072'&&x[2]==='참 틴트'&&x[6]==3));
+  assert.deepEqual(r.cmp.filter(x=>x[1]==='10072').map(x=>[x[2],x[4]]),[['브로우 컬러',4]]);
+  assert.ok(r.weekly.some(x=>x[1]==='10096'&&x[3]==='2026-11-02'&&x[4]==7));
+  assert.ok(r.monthly.some(x=>x[1]==='CONSIGN:국내상사'&&x[2]==='2026-11'&&x[3]==15));
+  assert.ok(r.unmapped.some(x=>x.raw==='엔트로피 버블클렌저'&&x.qty==8));
+  assert.deepEqual(r.stock.find(x=>x[0]==='참 틴트'),['참 틴트','2340C 루비참',500]);
+  assert.ok(r.meta.refreshed_at);assert.ok(r.stock_at);
+  await assert.rejects(()=>d.query(`select public.get_product_sales('2026-11-30','2026-11-01')`),/INVALID_RANGE/);
+  await assert.rejects(()=>d.query(`select public.get_product_sales('2026-11-01','2026-11-30','2026-10-01',null)`),/INVALID_COMPARE/);
+  const s=(await d.query('select public.refresh_product_sales() r')).rows[0].r;assert.equal(s.skipped,true,'10분 안에는 건너뜀');
+  await asUser(d,'someone@example.com');
+  await assert.rejects(()=>d.query(`select public.get_product_sales('2026-11-01','2026-11-30')`),/Unauthorized/);
+  await d.exec('reset role;set role anon');
+  await assert.rejects(()=>d.query(`select public.get_product_sales('2026-11-01','2026-11-30')`),/permission denied/);
+  await assert.rejects(()=>d.query(`select erp.product_sales_refresh('2026-11-01','2026-11-30')`),/permission denied/);
+  await d.exec('reset role');
+  await d.exec(fs.readFileSync(path.join(__dirname,'../sql/product-sales.sql'),'utf8'));
+ }finally{await d.close();}
+});
