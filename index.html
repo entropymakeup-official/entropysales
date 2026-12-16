@@ -92,6 +92,8 @@
       </div>
     </div>
     <div class="ni active" onclick="go('overview')" id="nav-overview"><i class="ti ti-layout-dashboard"></i>대시보드 <span style="margin-left:auto;font-size:9px;opacity:.6">영업 전체</span></div>
+    <div class="ns">상품 판매</div>
+    <div class="ni" onclick="go('product-sales')" id="nav-product-sales"><i class="ti ti-chart-histogram"></i>판매수량 <span style="margin-left:auto;font-size:9px;opacity:.6">품목·채널</span></div>
     <!-- 국내/해외 전환: 고른 쪽 메뉴(data-region)만 보인다. 그 안에서 B2B·B2C로 나뉜다.
          주문·인보이스·거래처별 분석·월별 매출은 양쪽에 있고, 거래처 마스터 국가로 고른 쪽 주문만 보여 준다. -->
     <div class="region-switch" role="group" aria-label="국내·해외 메뉴 전환">
@@ -725,9 +727,11 @@
 <script src="kr-b2c-close.js?v=20261216-close-month"></script>
 <script src="sales-overview-model.js?v=20261215-b2c-split"></script>
 <script src="sales-overview.js?v=20261215-b2c-split"></script>
+<script src="product-sales-model.js?v=20261216-product-sales"></script>
+<script src="product-sales.js?v=20261216-product-sales"></script>
 <link rel="stylesheet" href="product-master.css?v=20260929-2">
 <script src="product-master.js?v=20260929-2"></script>
-  <script src="app.js?v=ae7ef33a46a5"></script>
+  <script src="app.js?v=640b0fe790e6"></script>
 <script>globalThis.productMaster=ProductMaster.mount({document,client:sb});</script>
 <script>globalThis.teamTasks=TeamTasks.mount({document,sb,onMessage:message=>toast(message),collectorUrl:'https://claude.ai/artifact/2gimm24MrCNiNVf8cFXLss',routineUrl:'team-tasks-routine.txt?v=20261020-team-tasks-14'});</script>
 <script>globalThis.logistics=LogisticsPage.mountTab({document,client:sb,onMessage:m=>toast(m),pageUrl:'logistics.html'});</script>
@@ -735,5 +739,6 @@
 <script>globalThis.usB2c=UsB2cPage.mountTab({doc:document,client:sb});</script>
 <script>globalThis.krB2c=KrB2cPage.mountTab({doc:document,client:sb});</script>
 <script>globalThis.krB2cClose=KrB2cClosePage.mountTab({doc:document,client:sb});</script>
+<script>globalThis.productSales=ProductSalesPage.mountTab({doc:document,client:sb});</script>
 </body>
 </html>
