@@ -17,7 +17,7 @@ test('결산 모델: 묶음 순서·소계·합계·임시/자료 없음 수',()
  assert.deepEqual(s.groups.map(g=>[g.name,g.rows.length,g.total.total]),[['위탁(총액)',2,42000],['공구(총액)',1,10000],['역발행·직매입(순액)',2,55000]]);
  assert.deepEqual([s.total.total,s.total.supply,s.total.shipping,s.total.returns,s.total.discount],[107000,97273,3000,12000,2000]);
  assert.equal(s.provisional,2);assert.equal(s.missing,1);assert.equal(s.excludedTotal,7000);
- assert.deepEqual(M.trendRow(DATA),{month:'2026-11',gross:42000,groupbuy:10000,invoice:55000,total:107000,supply:97273,provisional:2,missing:1});
+ assert.deepEqual(M.trendRow(DATA),{month:'2026-11',gross:42000,groupbuy:10000,invoice:55000,adjust:0,total:107000,supply:97273,provisional:2,missing:1,closed:false});
  assert.deepEqual(M.summarize({}).groups,[]);
 });
 
@@ -98,4 +98,55 @@ test('결산 탭: 오류는 화면에 보여 준다',async()=>{
  const tab=Page.mountTab({client:{rpc:async()=>({data:null,error:{message:'NOT_ALLOWED'}})},doc,now:()=>new Date(2026,11,16)});
  await tab.show();
  assert.match(doc.nodes.content.innerHTML,/계산하지 못했어요: NOT_ALLOWED/);
+});
+
+test('결산 마감: 마감 달 표시, 조정 줄, 관리자 버튼과 마감·풀기 호출',async()=>{
+ const adj=row({group:'이전 달 조정',channel:'EXT_SICOR',name:'시코르 (2026-10 조정)',adjust_month:'2026-10',product:11000,total:11000,supply:10000,status:'조정',st_shipping:'해당 없음',st_returns:'해당 없음',lines:0});
+ const open={...DATA,rows:[...DATA.rows,adj],adjust_from:['2026-10'],close:{status:'open'},is_admin:true,log:[]};
+ const s=M.summarize(open);
+ assert.equal(s.groups.at(-1).name,'이전 달 조정');assert.equal(s.total.total,118000);
+ assert.match(M.evidence(adj,true)[0],/2026-10 달의 원본이 마감 뒤 바뀐 차이/);
+ assert.equal(M.trendRow(open).adjust,11000);
+ const html=Page.render(open).html;
+ assert.match(html,/마감 전/);assert.match(html,/마감한 2026-10의 조정을 이 달에 받아요/);assert.match(html,/이전 달 조정 소계/);
+ const closed={...DATA,close:{status:'closed',closed_at:'2026-12-05T10:00:00+09:00',closed_by:'boss@entropymakeup.com',note:'11월 결산'},is_admin:true,log:[{action:'close',actor:'boss@entropymakeup.com',at:'2026-12-05T10:00:00',note:'11월 결산'}]};
+ const ch=Page.render(closed).html;
+ assert.match(ch,/마감됨<\/b> · 2026-12-05 10:00/);assert.match(ch,/· 2026-12-05 10:00 마감 boss@entropymakeup.com — 11월 결산/);
+ assert.match(M.exportSheets(closed)['결산 매출'][1][0],/상태: 마감\(2026-12-05 10:00 마감, 마감 때 값 고정\) · 메모: 11월 결산/);
+ assert.deepEqual(M.exportSheets(closed,[M.trendRow(closed)])['월별 추이'][1].at(-1),'마감');
+ assert.equal(M.closeError({message:'LATER_MONTH_CLOSED'}),'뒤 달이 마감돼 있어 풀 수 없어요. 뒤 달부터 차례로 풀어 주세요.');
+
+ // 탭: 관리자면 마감 버튼, 마감 뒤 이 달·뒤 달 다시 계산, 풀기는 사유 필수
+ let status='open';const calls=[];const answers=[];
+ const client={rpc:async(fn,args)=>{calls.push([fn,args]);
+  if(fn==='close_kr_b2c_month'){status='closed';return {data:{},error:null};}
+  if(fn==='reopen_kr_b2c_month'){if(args.p_month==='2026-11'&&answers.lateClosed)return {data:null,error:{message:'LATER_MONTH_CLOSED'}};status='open';return {data:{},error:null};}
+  if(fn==='get_kr_b2c_close_adjust')return {data:{rows:[{...adj,total:11000}]},error:null};
+  return {data:{...DATA,month:args.p_month,is_admin:true,close:args.p_month==='2026-11'?{status}:{status:'open'},adjust_from:args.p_month==='2026-11'&&status==='open'?['2026-10']:[],log:[]},error:null};}};
+ const doc=fakeDoc();
+ const tab=Page.mountTab({client,doc,ask:()=>answers.shift(),now:()=>new Date(2026,11,16)});
+ await tab.show();
+ assert.match(doc.nodes['topbar-actions'].innerHTML,/id="kc-close"/);assert.doesNotMatch(doc.nodes['topbar-actions'].innerHTML,/id="kc-reopen"/);
+ answers.push(null);assert.equal(await tab.closeMonth(),false,'취소하면 마감 안 함');
+ assert.equal(calls.filter(c=>c[0]==='close_kr_b2c_month').length,0);
+ tab.state.cache.set('2026-12',{month:'2026-12'});tab.state.cache.set('2026-10',{month:'2026-10'});
+ assert.equal(tab.state.data.rows.filter(r=>r.group==='이전 달 조정').length,1,'열린 달은 조정 줄을 따로 받아 붙인다');
+ assert.deepEqual(calls.filter(c=>c[0]==='get_kr_b2c_close_adjust').map(c=>c[1]),[{p_month:'2026-11',p_from:'2026-10'}]);
+ answers.push(' 11월 결산 ');assert.equal(await tab.closeMonth(),true);
+ assert.equal(calls.filter(c=>c[0]==='get_kr_b2c_close_adjust').length,2,'마감 직전에 조정을 다시 계산');
+ assert.deepEqual(calls.find(c=>c[0]==='close_kr_b2c_month')[1],{p_month:'2026-11',p_note:'11월 결산'});
+ assert.equal(tab.state.cache.has('2026-12'),false,'뒤 달 계산은 버린다');assert.equal(tab.state.cache.has('2026-10'),true,'앞 달은 그대로');
+ assert.match(doc.nodes['topbar-actions'].innerHTML,/마감됨/);assert.match(doc.nodes['topbar-actions'].innerHTML,/id="kc-reopen"/);
+ answers.push('  ');assert.equal(await tab.reopenMonth(),false);assert.match(doc.nodes.content.innerHTML,/사유를 적어 주세요/);
+ answers.lateClosed=true;answers.push('정정');assert.equal(await tab.reopenMonth(),false);
+ assert.match(doc.nodes.content.innerHTML,/뒤 달부터 차례로/);
+ answers.lateClosed=false;answers.push('계산서 정정');assert.equal(await tab.reopenMonth(),true);
+ assert.deepEqual(calls.filter(c=>c[0]==='reopen_kr_b2c_month').at(-1)[1],{p_month:'2026-11',p_reason:'계산서 정정'});
+ assert.match(doc.nodes['topbar-actions'].innerHTML,/마감 전/);
+ // 이번 달은 마감 버튼 없음, 관리자 아니면 버튼 없음
+ doc.getElementById('kc-month').onchange({target:{value:'2026-12'}});await new Promise(r=>setImmediate(r));
+ assert.doesNotMatch(doc.nodes['topbar-actions'].innerHTML,/id="kc-close"/);
+ const doc2=fakeDoc();
+ const t2=Page.mountTab({client:{rpc:async(fn,a)=>({data:{...DATA,month:a.p_month,is_admin:false,close:{status:'open'}},error:null})},doc:doc2,now:()=>new Date(2026,11,16)});
+ await t2.show();assert.doesNotMatch(doc2.nodes['topbar-actions'].innerHTML,/kc-close|kc-reopen/);
 });
