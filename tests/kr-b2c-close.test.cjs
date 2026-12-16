@@ -8,13 +8,14 @@ async function db(){
  await d.exec(`create role anon;create role authenticated;create schema auth;create schema erp;
   create function auth.uid() returns uuid language sql as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
   create function auth.jwt() returns jsonb language sql stable as $$select coalesce(nullif(current_setting('request.jwt.claims',true),''),'{}')::jsonb$$;
+  create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz,raw_app_meta_data jsonb);
   grant usage on schema auth to authenticated;grant execute on function auth.jwt(),auth.uid() to authenticated;
   create table erp.b2c_sync_keys(key_hash text primary key,is_active boolean not null default true);
   create table erp.common_order_channel(order_channel_id bigint primary key,channel_code text not null);
   create table erp.sales_channel_daily_metric(order_channel_id bigint not null,metric_on date not null,our_sales_amount numeric,order_count integer,cancel_count integer,sold_quantity integer,return_amount numeric);
   create function erp.b2c_sync_key_ok(p_key text) returns boolean language sql stable security definer set search_path='' as $$
    select coalesce(length(p_key) between 32 and 200,false) and exists(select 1 from erp.b2c_sync_keys k where k.is_active and k.key_hash=encode(sha256(convert_to(p_key,'UTF8')),'hex'));$$;`);
- for(const f of ['kr-b2c.sql','kr-b2c-sync.sql','kr-b2c-cafe24-order.sql','kr-b2c-close-invoices.sql','kr-b2c-close.sql'])await d.exec(sql(f));
+ for(const f of ['kr-b2c.sql','kr-b2c-sync.sql','kr-b2c-cafe24-order.sql','kr-b2c-close-invoices.sql','kr-b2c-close.sql','kr-b2c-close-months.sql'])await d.exec(sql(f));
  return d;
 }
 
@@ -91,6 +92,6 @@ test('get_kr_b2c_close: 채널별 결산 금액·상태·제외 표',async()=>{
   await d.exec('set role anon');
   await assert.rejects(()=>d.query("select public.get_kr_b2c_close('2026-11')"),/permission denied/);
   await d.exec('reset role');
-  await d.exec(sql('kr-b2c-close.sql'));
+  await d.exec(sql('kr-b2c-close.sql'));await d.exec(sql('kr-b2c-close-months.sql'));
  }finally{await d.close();}
 });

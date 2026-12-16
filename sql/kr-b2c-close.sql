@@ -22,14 +22,11 @@ insert into erp.kr_b2c_sellers(seller_code,seller_name,brand_text,type_code,note
  ('EXT_PIEONA','피어나(카카오스타일 직매입)','엔트로피','D','카카오스타일에 발행한 매출 세금계산서 금액. 사용자 결정 2026-12-15')
 on conflict (seller_code) do nothing;
 
-create or replace function public.get_kr_b2c_close(p_month text) returns jsonb
+-- 계산 본체(권한 확인 없음, 내부 전용). 화면은 public.get_kr_b2c_close(아래·kr-b2c-close-months.sql)로 부른다.
+create or replace function erp.kr_b2c_close_compute(p_month text) returns jsonb
 language plpgsql stable security definer set search_path='' as $$
 declare m0 date; m1 date; api_on boolean; result jsonb;
 begin
- if auth.uid() is null or not coalesce(
-  split_part(auth.jwt()->>'email','@',2)='entropymakeup.com'
-  or auth.jwt()->>'email'='entropyadmin@entropy.internal',false
- ) then raise exception 'Unauthorized dashboard user' using errcode='42501'; end if;
  if p_month is null or p_month !~ '^20[0-9]{2}-(0[1-9]|1[0-2])$' then raise exception 'INVALID_MONTH'; end if;
  m0:=(p_month||'-01')::date; m1:=(m0+interval '1 month')::date;
  -- 네이버·카페24 API 자료는 2026-11부터 있다(그 전 달은 7절 보충 전까지 이지어드민 금액).
@@ -192,5 +189,6 @@ begin
  return result;
 end $$;
 
-revoke all on function public.get_kr_b2c_close(text) from public, anon, authenticated;
-grant execute on function public.get_kr_b2c_close(text) to authenticated;
+revoke all on function erp.kr_b2c_close_compute(text) from public, anon, authenticated;
+
+-- 화면 입구 public.get_kr_b2c_close(회사 계정 읽기 전용)는 kr-b2c-close-months.sql에 있다(마감 스냅샷·이전 달 조정 포함).
