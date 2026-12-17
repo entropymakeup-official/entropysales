@@ -10,7 +10,6 @@ const nameOf=(email,people)=>String(email||'')==='system'?'시스템':(people||[
 const storageName=n=>M.safeFileName(n).replace(/[^A-Za-z0-9._-]/g,'_');
 const fmtDay=d=>d?String(d).slice(5).replace('-','/'):'미정';
 const flexOk=u=>/^https:\/\/flex\.team\//.test(String(u||''))&&!/[<>|"'\s]/.test(String(u||''));
-const flexMissing=r=>M.needsFlex(r.type_code,{})&&!String(r.flex_url||'').trim();
 function fieldInput(f,val,ctx){
  const nm=`d.${f.key}`,idn=`sp-f-d-${f.key}`;
  if(f.kind==='select')return `<select id="${idn}" name="${nm}">${opt({'':'선택',...f.options},val==null?'':String(val))}</select>`;
@@ -127,7 +126,7 @@ function renderList(rows,ctx){
  return `<div class="tw"><table class="lg-table"><thead><tr><th>종류</th><th>제목</th><th>거래처·제출처</th><th>기한</th><th>요청자</th><th>상태</th></tr></thead><tbody>${rows.map(r=>{
   const late=M.isLate(r,ctx.nowMs),n=resultCount(ctx.files,r.id);
   return `<tr class="lg-row${late?' late':''}" data-open="${esc(r.id)}"><td class="lg-nowrap">${esc(M.TYPE_LABELS[r.type_code]||r.type_code)}</td>`
-   +`<td class="lg-title-cell"><button type="button" class="lg-link" data-open="${esc(r.id)}">${esc(r.title_text)}</button>${n?` <span class="lg-muted" title="발급본 ${n}개"><i class="ti ti-file-check"></i>${n}</span>`:''}${r.slack_state_code==='failed'?' <span class="badge bg-red lg-warn" title="슬랙 알림을 보내지 못했어요">알림 실패</span>':''}${flexMissing(r)?' <span class="badge bg-amber">Flex 미기록</span>':''}</td>`
+   +`<td class="lg-title-cell"><button type="button" class="lg-link" data-open="${esc(r.id)}">${esc(r.title_text)}</button>${n?` <span class="lg-muted" title="발급본 ${n}개"><i class="ti ti-file-check"></i>${n}</span>`:''}${r.slack_state_code==='failed'?' <span class="badge bg-red lg-warn" title="슬랙 알림을 보내지 못했어요">알림 실패</span>':''}</td>`
    +`<td>${esc(r.counterparty_text)}</td><td class="lg-nowrap${late?' lg-late':''}">${esc(fmtDay(r.due_date))}${late?' · 지남':''}</td>`
    +`<td class="lg-nowrap">${esc(nameOf(r.requester_email,people))}</td><td>${badge(r.status_code)}</td></tr>`;}).join('')}</tbody></table></div>`;
 }
@@ -167,7 +166,7 @@ function renderDetail(r,ctx){
  const fileType=M.needsResultFile(r.type_code);
  const needResult=ctx.isHandler&&next.includes('done')&&fileType&&!resultCount(files,r.id);
  return `<header class="lg-dh"><div><p class="lg-kicker">${esc(M.TYPE_LABELS[r.type_code]||r.type_code)}</p><h2 id="sp-detail-title">${esc(r.title_text)}</h2></div><button type="button" class="btn" data-act="close-detail">닫기</button></header>`
- +`<div class="lg-status">${badge(r.status_code)}${late?' <span class="badge bg-red">기한 지남</span>':''}${r.slack_state_code==='failed'?' <span class="badge bg-red lg-warn">알림 실패</span> <span class="lg-muted">슬랙 알림을 보내지 못했어요. 담당자에게 직접 알려 주세요.</span>':''}${flexMissing(r)?' <span class="badge bg-amber" data-flex-missing>Flex 미기록</span>':''}</div>`
+ +`<div class="lg-status">${badge(r.status_code)}${late?' <span class="badge bg-red">기한 지남</span>':''}${r.slack_state_code==='failed'?' <span class="badge bg-red lg-warn">알림 실패</span> <span class="lg-muted">슬랙 알림을 보내지 못했어요. 담당자에게 직접 알려 주세요.</span>':''}</div>`
  +(ctx.note?`<p class="lg-note" role="status">${esc(ctx.note)}</p>`:'')
  +`<dl class="lg-fields">${field('거래처·제출처',r.counterparty_text)}${field('요청',nameOf(r.requester_email,people))}`
  +`${field('필요 기한',fmtDay(r.due_date)+(late?' (지남)':''),late?' lg-late':'')}${r.issue_date?field('작성일·기준일',r.issue_date):''}${r.amount_text?field('금액',r.amount_text):''}`
@@ -213,7 +212,6 @@ function renderForm(d,ctx){
  const fg=(name,label,input,wide)=>`<div class="fg${wide?' lg-wide':''}"><label for="sp-f-${name}">${label}</label>${input}</div>`;
  const id=n=>`id="sp-f-${n}" name="${n}"`;
  const types=edit&&!M.TYPES[type]&&M.TYPE_LABELS[type]?{...M.TYPES,[type]:M.TYPE_LABELS[type]}:M.TYPES;
- const flexReq=type&&M.needsFlex(type,det);
  const fields=type&&!ctx.legacy?M.visibleFields(type,det,d):[];
  const detailHtml=fields.map(f=>fg(`d-${f.key}`,`${esc(f.label)}${f.hint?` <small>${esc(f.hint)}</small>`:''}`,fieldInput(f,det[f.key],ctx),f.kind==='textarea'||f.kind==='orders')).join('');
  const taxTools=type==='tax_invoice'&&!ctx.legacy?`<div class="lg-wide lg-row-btns"><button type="button" class="btn" data-act="fill-orders">주문으로 금액 채우기</button><button type="button" class="btn" data-act="copy-flex">Flex에 붙여넣을 내용 복사</button></div>`:'';
@@ -224,7 +222,7 @@ function renderForm(d,ctx){
  +fg('counterparty_text','상대 거래처·기관',`<input ${id('counterparty_text')} maxlength="${M.LIMITS.counterparty}" value="${esc(d.counterparty_text||'')}">`,true)
  +(type?'':'<p class="lg-hint lg-wide">종류를 고르면 그 종류에 필요한 칸이 나와요.</p>')
  +detailHtml+taxTools
- +(type?fg('flex_url',`Flex 문서 링크 <small>${flexReq?'처리 전 필요 · 요청과 동시에 상신하고 링크는 나중에 붙여도 돼요':'선택'}</small>`,`<input ${id('flex_url')} maxlength="${M.LIMITS.flex}" value="${esc(d.flex_url||'')}" placeholder="https://flex.team/...">`,true):'')
+ +(type?fg('flex_url','Flex 문서 링크 <small>선택</small>',`<input ${id('flex_url')} maxlength="${M.LIMITS.flex}" value="${esc(d.flex_url||'')}" placeholder="https://flex.team/...">`,true):'')
  +(ctx.legacy?fg('amount_text','금액 <small>이전 요청</small>',`<input ${id('amount_text')} maxlength="${M.LIMITS.amount}" value="${esc(d.amount_text||'')}">`)
    +fg('issue_date','작성일·기준일 <small>이전 요청</small>',`<input type="date" ${id('issue_date')} value="${esc(d.issue_date||'')}">`):'')
  +fg('note_text','메모',`<textarea ${id('note_text')} maxlength="${M.LIMITS.note}">${esc(d.note_text||'')}</textarea>`,true)
