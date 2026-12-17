@@ -300,6 +300,7 @@ function go(page,region){
   if(page!=='kr-b2c')globalThis.krB2c?.hide();
   if(page!=='kr-b2c-close')globalThis.krB2cClose?.hide();
   if(page!=='product-sales')globalThis.productSales?.hide();
+  if(page!=='dutyfree')globalThis.dutyfree?.hide();
   globalThis.invoiceSheetStatus?.show(page);
   if(page==='inventory'){
     globalThis.inventoryHistory?.hide();
@@ -314,6 +315,7 @@ function go(page,region){
   document.getElementById('page-title').textContent=page==='productmaster'?'제품 마스터':(REGIONAL_B2B_PAGES.has(page)?NAV_REGION_LABEL[_navRegion]+' B2B · ':'')+(titles[page]||page);
   if(page==='productmaster'){globalThis.productMaster?.show();return;}
   if(page==='tasks'){document.getElementById('page-title').textContent='업무 목록';globalThis.teamTasks?.show();return;}
+  if(page==='dutyfree'){document.getElementById('page-title').textContent='면세점 판매';globalThis.dutyfree?.show();return;}
   if(page==='logistics'){document.getElementById('page-title').textContent='물류 요청';globalThis.logistics?.show();return;}
   if(page==='support'){document.getElementById('page-title').textContent='경영지원 요청';globalThis.supportRequests?.show();return;}
   if(page==='kr-b2c'){document.getElementById('page-title').textContent='국내 B2C · 매출 실적';globalThis.krB2c?.show();return;}

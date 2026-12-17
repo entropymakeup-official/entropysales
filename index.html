@@ -107,6 +107,7 @@
     <div class="ni" data-region="kr" onclick="go('monthly','kr')" id="nav-monthly-kr"><i class="ti ti-chart-bar"></i>월별 매출</div>
     <div class="ni" data-region="kr" onclick="go('tax')" id="nav-tax"><i class="ti ti-receipt-2"></i>세금계산서</div>
     <div class="ni" data-region="kr" onclick="go('consign')" id="nav-consign"><i class="ti ti-building-store"></i>면세점 정산</div>
+    <div class="ni" data-region="kr" onclick="go('dutyfree')" id="nav-dutyfree"><i class="ti ti-shopping-bag"></i>면세점 판매</div>
     <div class="ns" data-region="kr">국내 B2C</div>
     <div class="ni" data-region="kr" onclick="go('kr-b2c')" id="nav-kr-b2c"><i class="ti ti-shopping-cart"></i>B2C 매출 실적</div>
     <div class="ni" data-region="kr" onclick="go('kr-b2c-close')" id="nav-kr-b2c-close"><i class="ti ti-calculator"></i>B2C 결산 매출</div>
@@ -731,8 +732,11 @@
 <script src="product-sales.js?v=20261216-product-sales"></script>
 <link rel="stylesheet" href="product-master.css?v=20260929-2">
 <script src="product-master.js?v=20260929-2"></script>
-  <script src="app.js?v=640b0fe790e6"></script>
+<link rel="stylesheet" href="dutyfree.css?v=20261109-dutyfree-1">
+<script src="dutyfree.js?v=20261109-dutyfree-1"></script>
+  <script src="app.js?v=b63890c38a9c"></script>
 <script>globalThis.productMaster=ProductMaster.mount({document,client:sb});</script>
+<script>globalThis.dutyfree=DutyfreeDashboard.mount({document,client:sb});</script>
 <script>globalThis.teamTasks=TeamTasks.mount({document,sb,onMessage:message=>toast(message),collectorUrl:'https://claude.ai/artifact/2gimm24MrCNiNVf8cFXLss',routineUrl:'team-tasks-routine.txt?v=20261020-team-tasks-14'});</script>
 <script>globalThis.logistics=LogisticsPage.mountTab({document,client:sb,onMessage:m=>toast(m),pageUrl:'logistics.html'});</script>
 <script>globalThis.supportRequests=SupportPage.mountTab({document,client:sb,onMessage:m=>toast(m),pageUrl:'support.html'});</script>
