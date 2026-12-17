@@ -9,8 +9,6 @@ const TYPE_LABELS={...TYPES,business_doc:'사업자 서류'};
 const FLEX_TYPES=['tax_invoice','purchase_confirm','seal','payment'];
 const RESULT_FILE_TYPES=['tax_invoice','purchase_confirm','certificate','business_doc','seal','payment'];
 const FLEX_RE=/^https:\/\/flex\.team\//;
-// Flex 확인을 처리 단계로 옮긴 날(sql/support.sql support_flex_since와 같게). 이전 요청은 Flex 없이 처리할 수 있다.
-const FLEX_SINCE_MS=Date.parse('2026-12-07T00:00:00+09:00');
 const STATUSES={requested:'요청',in_progress:'처리중',done:'완료',on_hold:'보류',canceled:'취소'};
 const FILE_KINDS={request:'요청 근거',result:'발급본',etc:'기타'};
 const OPEN=['requested','in_progress','on_hold'];
@@ -196,8 +194,6 @@ function checkTransition({isHandler:h,isOwner,from,to,fields,resultFiles=0,type}
  const f=fields||{};
  if(!transitionAllowed(from,to))return {ok:false,reason:ERRORS.SUPPORT_BAD_TRANSITION};
  if(!h&&!(isOwner&&from==='requested'&&to==='canceled'))return {ok:false,reason:ERRORS.SUPPORT_FORBIDDEN};
- if((to==='in_progress'||to==='done')&&FLEX_TYPES.includes(type)&&!trim(f.flex_url)&&!(Date.parse(f.created_at)<FLEX_SINCE_MS))
-  return {ok:false,reason:ERRORS.SUPPORT_FLEX_REQUIRED};
  if(to==='done'){
   if(needsResultFile(type)){if(!resultFiles)return {ok:false,reason:ERRORS.SUPPORT_RESULT_FILE_REQUIRED};}
   else if(!trim(f.result_text))return {ok:false,reason:ERRORS.SUPPORT_RESULT_TEXT_REQUIRED};
@@ -223,10 +219,8 @@ function validateDraft(d,opts={}){
  if(trim(d.note_text).length>LIMITS.note)e.push('요청 내용은 1000자 이하로 적어 주세요.');
  const flex=trim(d.flex_url);
  if(flex&&(!FLEX_RE.test(flex)||flex.length>LIMITS.flex||/[<>|\s]/.test(flex)))e.push('Flex 링크는 https://flex.team/ 으로 시작하는 주소여야 해요.');
- // 세금계산서·구매확인서·날인·지출의 Flex 링크는 등록 때 없어도 된다(처리중·완료로 바꿀 때 checkTransition·DB가 확인).
- // 기타 중 구매·출장은 DB 검사가 없으므로 예전처럼 등록 때 확인한다.
+ // Flex 링크는 선택이다(2026-12-17). 적으면 형식만 확인한다.
  if(opts.create){
-  if(d.type_code==='etc'&&needsFlex(d.type_code,d.details)&&!flex)e.push('구매·출장 요청은 Flex 문서 링크가 있어야 올릴 수 있어요. Flex에 먼저 상신해 주세요.');
   e.push(...validateDetails(d.type_code,d.details,d,opts));
  }
  return e;

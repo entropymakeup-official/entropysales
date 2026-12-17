@@ -198,11 +198,7 @@ begin
  if old.status_code = 'done' and summary_changed then raise exception 'SUPPORT_CLOSED'; end if;
  if status_changed then
   if not approval_private.support_transition_ok(old.status_code, new.status_code) then raise exception 'SUPPORT_BAD_TRANSITION'; end if;
-  -- 처리중·완료로 바꾸려면 Flex 링크가 있어야 한다. 규칙을 옮기기 전(2026-12-07)에 올라온 요청은 제외.
-  if new.status_code in ('in_progress','done') and approval_private.support_needs_flex(new.type_code) and new.flex_url = ''
-     and old.created_at >= approval_private.support_flex_since() then
-   raise exception 'SUPPORT_FLEX_REQUIRED';
-  end if;
+  -- Flex 링크는 선택이다(2026-12-17, 경영지원 요청으로 필수 규칙 삭제). support_needs_flex·support_flex_since는 Flex 상신 대행 후보 조회가 쓴다.
   if (new.status_code = 'on_hold' or (old.status_code = 'done' and new.status_code = 'in_progress')) and new.status_note_text = '' then
    raise exception 'SUPPORT_NOTE_REQUIRED';
   end if;

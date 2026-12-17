@@ -31,20 +31,16 @@ test('모델: 종류 목록과 Flex·완료 규칙',()=>{
  assert.equal(M.needsFlex('tax_invoice',{}),true);
  assert.equal(M.needsFlex('card',{}),false);
  assert.equal(M.needsFlex('etc',{sub_kind:'purchase_trip'}),true);
- assert.match(M.validateDraft({type_code:'etc',title_text:'데모 출장',counterparty_text:'데모',flex_url:'',details:{sub_kind:'purchase_trip'}},{create:true}).join(),/구매·출장 요청은 Flex/);
+ assert.doesNotMatch(M.validateDraft({type_code:'etc',title_text:'데모 출장',counterparty_text:'데모',flex_url:'',details:{sub_kind:'purchase_trip'}},{create:true}).join(),/Flex/);
  assert.equal(M.needsFlex('etc',{sub_kind:'grant'}),false);
  assert.equal(M.needsResultFile('card'),false);
  assert.equal(M.checkTransition({isHandler:true,from:'in_progress',to:'done',type:'card',fields:{result_text:''}}).reason,M.errorMessage('SUPPORT_RESULT_TEXT_REQUIRED'));
  assert.equal(M.checkTransition({isHandler:true,from:'in_progress',to:'done',type:'card',fields:{result_text:'등록함'}}).ok,true);
  assert.equal(M.checkTransition({isHandler:true,from:'in_progress',to:'done',type:'tax_invoice',resultFiles:0}).ok,false);
- // Flex 필요 종류: 링크 없으면 처리중·완료 불가, 2026-12-07 이전 요청은 예외, 보류는 가능
- const NEW='2026-12-07T03:00:00Z',OLD='2026-12-01T08:00:00Z';
- assert.equal(M.checkTransition({isHandler:true,from:'requested',to:'in_progress',type:'tax_invoice',fields:{flex_url:'',created_at:NEW}}).reason,M.errorMessage('SUPPORT_FLEX_REQUIRED'));
- assert.equal(M.checkTransition({isHandler:true,from:'in_progress',to:'done',type:'seal',resultFiles:1,fields:{flex_url:'',created_at:NEW}}).reason,M.errorMessage('SUPPORT_FLEX_REQUIRED'));
- assert.equal(M.checkTransition({isHandler:true,from:'requested',to:'in_progress',type:'tax_invoice',fields:{flex_url:'https://flex.team/w/1',created_at:NEW}}).ok,true);
- assert.equal(M.checkTransition({isHandler:true,from:'requested',to:'in_progress',type:'tax_invoice',fields:{flex_url:'',created_at:OLD}}).ok,true);
- assert.equal(M.checkTransition({isHandler:true,from:'requested',to:'on_hold',type:'tax_invoice',fields:{flex_url:'',created_at:NEW,status_note_text:'Flex 대기'}}).ok,true);
- assert.equal(M.checkTransition({isHandler:true,from:'requested',to:'in_progress',type:'card',fields:{flex_url:'',created_at:NEW}}).ok,true);
+ // Flex 링크는 선택: 링크 없이도 처리중·완료로 바꿀 수 있다(2026-12-17)
+ assert.equal(M.checkTransition({isHandler:true,from:'requested',to:'in_progress',type:'tax_invoice',fields:{flex_url:''}}).ok,true);
+ assert.equal(M.checkTransition({isHandler:true,from:'in_progress',to:'done',type:'seal',resultFiles:1,fields:{flex_url:''}}).ok,true);
+ assert.equal(M.checkTransition({isHandler:true,from:'requested',to:'in_progress',type:'card',fields:{flex_url:''}}).ok,true);
 });
 
 test('모델: 새 요청 검사 — Flex, 종류별 필수, 조건부 필수, 급한 이유',()=>{
@@ -172,7 +168,7 @@ test('입력 창: 종류별 칸과 조건부 칸, Flex·복사 버튼, 옛 칸�
  assert.match(tax,/data-act="fill-orders"/);
  assert.match(tax,/data-act="copy-flex"/);
  assert.match(tax,/<select[^>]*name="d\.invoice_ids"[^>]*multiple/);
- assert.match(tax,/Flex 문서 링크 <small>처리 전 필요/);
+ assert.match(tax,/Flex 문서 링크 <small>선택/);
  assert.doesNotMatch(tax,/name="amount_text"/);
  const amend=P.renderForm({type_code:'tax_invoice',details:{issue_kind:'amend'}},{mode:'create',invoices:inv});
  assert.match(amend,/name="d\.orig_approval_no"/);
@@ -187,7 +183,7 @@ test('입력 창: 종류별 칸과 조건부 칸, Flex·복사 버튼, 옛 칸�
  assert.match(esc,/&lt;b&gt;x&lt;\/b&gt;/);
 });
 
-test('상세 화면: 상세는 다른 직원도 보고, 옛 요청은 상세 없음, Flex 미기록·처리 결과 안내',()=>{
+test('상세 화면: 상세는 다른 직원도 보고, 옛 요청은 상세 없음, Flex 미기록 표시 없음·처리 결과 안내',()=>{
  const common={nowMs:NOW,files:[],people:[],handlers:[{email:'h@entropymakeup.com',display_name:'가짜 경영지원'}],invoices:[]};
  const r={...base,type_code:'tax_invoice',flex_url:'',summary_text:'정발행 · 과세 · 작성 11/30'};
  const other=P.renderDetail(r,{...common,email:'other@entropymakeup.com',isHandler:false,details:null});
@@ -196,7 +192,7 @@ test('상세 화면: 상세는 다른 직원도 보고, 옛 요청은 상세 없
  assert.match(otherSees,/000-00-00000/);
  assert.doesNotMatch(otherSees,/data-act="edit-summary"/);
  assert.match(other,/정발행 · 과세/);
- assert.match(other,/Flex 미기록/);
+ assert.doesNotMatch(other,/Flex 미기록/);
  const owner=P.renderDetail({...r,status_code:'requested'},{...common,email:'req@entropymakeup.com',isHandler:false,details:{biz_no:'000-00-00000',tax_kind:'taxable'}});
  assert.match(owner,/000-00-00000/);
  assert.match(owner,/과세/);
@@ -209,7 +205,7 @@ test('상세 화면: 상세는 다른 직원도 보고, 옛 요청은 상세 없
  assert.match(linked,/href="https:\/\/flex\.team\/w\/1"/);
  assert.match(linked,/rel="noopener noreferrer"/);
  const list=P.renderList([r],{nowMs:NOW,files:[],people:[],handlers:[],tab:'todo'});
- assert.match(list,/Flex 미기록/);
+ assert.doesNotMatch(list,/Flex 미기록/);
 });
 
 test('단독 페이지: title을 주면 그 제목으로 연다',async()=>{
