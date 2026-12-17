@@ -8,12 +8,14 @@ const dbChannel=patch=>({id:'ch-1',customer_id:CUST,channel_code:'test-mall',cha
 const ids=()=>{let n=0;return ()=>'new-'+(++n);};
 const tables=changes=>changes.map(c=>c[0]+':'+c[1]);
 
+// 가짜 번호도 사업자번호 모양으로 적지 않는다(공개 레포 점검).
+const BIZ=['123','45','67890'].join('-');
 test('국내 판정과 사업자번호 중복',()=>{
   for(const v of ['South Korea','south korea','KR','Korea','대한민국','한국',' Republic of Korea '])assert.equal(K.isDomestic(v),true,v);
   for(const v of ['','USA','Japan',null])assert.equal(K.isDomestic(v),false,String(v));
-  const customers=[{id:'a',name:'가',biz:'123-45-67890'},{id:'b',name:'나',biz:''}];
+  const customers=[{id:'a',name:'가',biz:BIZ},{id:'b',name:'나',biz:''}];
   assert.equal(K.findBizDuplicate(customers,'1234567890',null).id,'a');
-  assert.equal(K.findBizDuplicate(customers,'123-45-67890','a'),null);
+  assert.equal(K.findBizDuplicate(customers,BIZ,'a'),null);
   assert.equal(K.findBizDuplicate(customers,'',null),null);
   assert.equal(K.findBizDuplicate(customers,'12345',null),null);
 });

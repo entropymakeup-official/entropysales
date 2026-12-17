@@ -111,6 +111,8 @@
     <div class="ns" data-region="kr">국내 B2C</div>
     <div class="ni" data-region="kr" onclick="go('kr-b2c')" id="nav-kr-b2c"><i class="ti ti-shopping-cart"></i>B2C 매출 실적</div>
     <div class="ni" data-region="kr" onclick="go('kr-b2c-close')" id="nav-kr-b2c-close"><i class="ti ti-calculator"></i>B2C 결산 매출</div>
+    <div class="ns" data-region="kr">국내 영업관리</div>
+    <div class="ni" data-region="kr" onclick="go('kr-channels')" id="nav-kr-channels"><i class="ti ti-building-store"></i>거래처·채널</div>
     <div class="ns" data-region="global">해외 B2B</div>
     <div class="ni" data-region="global" onclick="go('dash','global')" id="nav-dash-global"><i class="ti ti-chart-pie"></i>B2B 대시보드</div>
     <div class="ni" data-region="global" onclick="go('invoices','global')" id="nav-invoices-global"><i class="ti ti-file-invoice"></i>주문·인보이스</div>
@@ -203,7 +205,7 @@
       <div class="fg"><label>담당자 (내부)</label><select id="c-mgr"><option>이상윤</option><option>liah</option><option>Grace</option><option>Raye</option><option>Chloe</option><option>Ethan</option></select></div>
     </div>
     <div class="frow c4">
-      <div class="fg"><label>국가</label><input id="c-country"/></div>
+      <div class="fg"><label>국가</label><input id="c-country" oninput="globalThis.krChannelsUI?.setVisible(globalThis.KrChannels?.isDomestic(this.value))" placeholder="국내는 South Korea"/></div>
       <div class="fg"><label>영세/과세</label><select id="c-tax"><option>영세</option><option>과세</option></select></div>
       <div class="fg"><label>공급률 (%)</label><input id="c-supply-rate" type="number" placeholder="예: 30" min="0" max="100"/></div>
       <div class="fg"><label>거래 상태</label><select id="c-status"><option>거래중</option><option>협의중</option><option>계약종료</option><option>보류</option></select></div>
@@ -222,6 +224,10 @@
     </div>
     <div class="sdiv">거래처 기준 소비자가 <span style="font-weight:400;font-size:11px;color:var(--text3)">(선택 · 계약상 수정 국내 소비자가)</span></div>
     <div id="c-retail-prices"></div>
+    <div id="c-kr-channels-wrap" style="display:none">
+      <div class="sdiv">국내 채널 <span style="font-weight:400;font-size:11px;color:var(--text3)">(국내 거래처 · 거래처 아래 판매 채널과 점포)</span></div>
+      <div id="c-kr-channels"></div>
+    </div>
   </div>
   <div class="mft">
     <button class="btn" onclick="cm('m-cust')">취소</button>
@@ -726,6 +732,8 @@
 <script src="kr-b2c.js?v=20261208-kr-b2c-groupbuy"></script>
 <script src="kr-b2c-close-model.js?v=20261216-backfill"></script>
 <script src="kr-b2c-close.js?v=20261216-backfill"></script>
+<script src="kr-channels-model.js?v=20261217-kr-channels"></script>
+<script src="kr-channels.js?v=20261217-kr-channels"></script>
 <script src="sales-overview-model.js?v=20261215-b2c-split"></script>
 <script src="sales-overview.js?v=20261215-b2c-split"></script>
 <script src="product-sales-model.js?v=20261216-product-sales"></script>
@@ -734,7 +742,7 @@
 <script src="product-master.js?v=20260929-2"></script>
 <link rel="stylesheet" href="dutyfree.css?v=20261109-dutyfree-1">
 <script src="dutyfree.js?v=20261109-dutyfree-1"></script>
-  <script src="app.js?v=b63890c38a9c"></script>
+  <script src="app.js?v=25b7052bd410"></script>
 <script>globalThis.productMaster=ProductMaster.mount({document,client:sb});</script>
 <script>globalThis.dutyfree=DutyfreeDashboard.mount({document,client:sb});</script>
 <script>globalThis.teamTasks=TeamTasks.mount({document,sb,onMessage:message=>toast(message),collectorUrl:'https://claude.ai/artifact/2gimm24MrCNiNVf8cFXLss',routineUrl:'team-tasks-routine.txt?v=20261020-team-tasks-14'});</script>
