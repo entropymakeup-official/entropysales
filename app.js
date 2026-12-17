@@ -105,6 +105,8 @@ const DOC_TYPES = ['사업자등록증','통장사본','LOA','인증서','제품
 let _customers=[], _products=[], _invoices=[], _items=[], _stocks=[], _docs=[], _schedules=[];
 // 거래처별 기준 소비자가(계약상 수정 국내 소비자가). 표가 아직 없으면 빈 배열로 두고 RSP 기준으로 계산합니다.
 let _customerRetailPrices=[];
+// 국내 영업관리: 채널·점포·판매처 연결, B2C 판매처 목록(불러오지 못하면 null)
+let _krChannels=[],_krStores=[],_krLinks=[],_krSellers=null;
 let _editInv=null, _editCust=null, _editProd=null;
 let _uploadData=null;
 
@@ -182,7 +184,7 @@ function resetApplicationData(){
   resetDashboardTaxLedger();
   resetDashboardConsignment();
   globalThis.resetSalesOverview?.();
-  _customers=[];_products=[];_invoices=[];_items=[];_stocks=[];_docs=[];_schedules=[];_taxRecords=[];_customerRetailPrices=[];
+  _customers=[];_products=[];_invoices=[];_items=[];_stocks=[];_docs=[];_schedules=[];_taxRecords=[];_customerRetailPrices=[];_krChannels=[];_krStores=[];_krLinks=[];_krSellers=null;
   _dashSnapshot=null;_dashPeriod=null;_consignFilter=null;
   const content=document.getElementById('content');
   if(content)content.innerHTML=loading();
@@ -203,7 +205,7 @@ async function loadAll(){
 
 async function _loadAllInner(generation=_loadAllGeneration){
   // 모든 쿼리 동시에 병렬 실행 (세금계산서 확인금액 원장·면세점 정산 원장은 별도 상태로 읽고 주문 매출에 합산하지 않음)
-  const [c,p,inv,s,d,sch,goal,tr,crp,,,sp,pcs]=await Promise.all([
+  const [c,p,inv,s,d,sch,goal,tr,crp,,,sp,pcs,krc,krs,krl,krsel]=await Promise.all([
     sb.from('customers').select('*').order('name'),
     sb.from('products').select('*').order('name'),
     sb.from('invoices').select('*').order('order_date',{ascending:false}),
@@ -216,7 +218,11 @@ async function _loadAllInner(generation=_loadAllGeneration){
     loadDashboardTaxLedger(),
     loadDashboardConsignment(),
     sb.from('app_settings').select('value').eq('key','supplier_profile').maybeSingle(),
-    sb.from('purchase_confirmations').select('doc_number,customer_id,issued_date,amount_krw,qty_text,tax_invoice_approval_number')
+    sb.from('purchase_confirmations').select('doc_number,customer_id,issued_date,amount_krw,qty_text,tax_invoice_approval_number'),
+    sb.from('kr_channels').select('*').order('sort_order'),
+    sb.from('kr_stores').select('*').order('store_name'),
+    sb.from('kr_channel_sellers').select('*'),
+    typeof sb.rpc==='function'?sb.rpc('get_kr_sales_sellers'):null
   ]);
   if(generation!==_loadAllGeneration)return false;
   // invoice_items 전체 로드 - 1000행씩 끝까지 페이지네이션 (상한 없음). 세션이 바뀌면 이전 조회를 캐시에 반영하지 않음.
@@ -244,6 +250,8 @@ async function _loadAllInner(generation=_loadAllGeneration){
   _taxRecords=tr.data||[];
   _purchaseConfirmations=pcs&&!pcs.error?(pcs.data||[]):null;
   _customerRetailPrices=crp?.error?[]:(crp?.data||[]);
+  _krChannels=krc?.error?[]:(krc?.data||[]);_krStores=krs?.error?[]:(krs?.data||[]);_krLinks=krl?.error?[]:(krl?.data||[]);
+  _krSellers=krsel&&!krsel.error&&Array.isArray(krsel.data)?krsel.data:null;
   _items=loadedItems;
   return true;
 }
@@ -320,6 +328,7 @@ function go(page,region){
   if(page==='support'){document.getElementById('page-title').textContent='경영지원 요청';globalThis.supportRequests?.show();return;}
   if(page==='kr-b2c'){document.getElementById('page-title').textContent='국내 B2C · 매출 실적';globalThis.krB2c?.show();return;}
   if(page==='kr-b2c-close'){document.getElementById('page-title').textContent='국내 B2C · 결산 매출';globalThis.krB2cClose?.show();return;}
+  if(page==='kr-channels'){document.getElementById('page-title').textContent='국내 영업관리 · 거래처·채널';renderKrChannels();return;}
   if(page==='product-sales'){document.getElementById('page-title').textContent='상품 판매 · 판매수량';globalThis.productSales?.show();return;}
   if(B2C_PAGES[page]){const b=B2C_PAGES[page];document.getElementById('page-title').textContent='해외 B2C · '+b.title;globalThis.usB2c?.show(b.channel);return;}
   ({overview:renderSalesOverview,dash:renderDash,upload:renderUpload,invoices:renderInvoices,raw:renderRaw,monthly:renderMonthly,forecast:renderForecast,tax:renderTax,consign:renderConsignPage,customers:renderCustomers,contracts:renderContracts,docs:renderDocs,products:renderProducts,calendar:renderCalendar,custanalysis:renderCustAnalysis,productanalysis:renderProductAnalysis})[page]?.();
@@ -3242,6 +3251,7 @@ function renderCustomers(){
   document.getElementById('topbar-actions').innerHTML='<button class="btn btn-primary" onclick="openNewCust()"><i class="ti ti-plus"></i> 거래처 등록</button><button class="btn btn-green" onclick="exportCust()"><i class="ti ti-file-spreadsheet"></i> Excel 다운로드</button>';
   document.getElementById('content').innerHTML=`
   <div class="fb">
+    <select id="fc-region" onchange="filterCust()"><option value="">전체</option><option value="kr">국내</option><option value="global">해외</option></select>
     <input id="fc-q" placeholder="업체명 / 코드..." oninput="filterCust()" style="width:170px"/>
     <select id="fc-m" onchange="filterCust()"><option value="">담당자 전체</option>${MGRS.map(m=>'<option>'+m+'</option>').join('')}</select>
     <select id="fc-status" onchange="filterCust()"><option value="">상태 전체</option><option>거래중</option><option>협의중</option><option>계약종료</option><option>보류</option></select>
@@ -3281,8 +3291,10 @@ function filterCust(){
   const q=(document.getElementById('fc-q')||{value:''}).value.toLowerCase();
   const mg=(document.getElementById('fc-m')||{value:''}).value;
   const st=(document.getElementById('fc-status')||{value:''}).value;
+  const rg=(document.getElementById('fc-region')||{value:''}).value;
+  const domestic=c=>Boolean(globalThis.KrChannels?.isDomestic(c.country));
   const tbody=document.getElementById('cust-tbody');if(!tbody)return;
-  let list=_customers.filter(c=>(!q||(c.name+(c.code||'')).toLowerCase().includes(q))&&(!mg||c.mgr===mg)&&(!st||(c.status||'거래중')===st));
+  let list=_customers.filter(c=>(!q||(c.name+(c.code||'')).toLowerCase().includes(q))&&(!mg||c.mgr===mg)&&(!st||(c.status||'거래중')===st)&&(!rg||(rg==='kr')===domestic(c)));
   if(!_custSort)window._custSort={col:'name',dir:'asc'};
   list=[...list].sort((a,b)=>{
     let va,vb;
@@ -3346,26 +3358,50 @@ function exportCust(){
   }
 }
 
-function openNewCust(){_editCust=null;['c-name','c-code','c-addr','c-biz','c-ceo','c-contact','c-phone','c-email','c-biz-type','c-note','c-supply-rate'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});document.getElementById('c-mgr').value='liah';document.getElementById('c-tax').value='영세';document.getElementById('c-country').value='';document.getElementById('c-status').value='거래중';document.getElementById('m-cust-title').textContent='거래처 등록';renderCustRetailEditor(null);om('m-cust');}
+function openNewCust(){_editCust=null;['c-name','c-code','c-addr','c-biz','c-ceo','c-contact','c-phone','c-email','c-biz-type','c-note','c-supply-rate'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});document.getElementById('c-mgr').value='liah';document.getElementById('c-tax').value='영세';document.getElementById('c-country').value='';document.getElementById('c-status').value='거래중';document.getElementById('m-cust-title').textContent='거래처 등록';renderCustRetailEditor(null);globalThis.krChannelsUI?.openFor(null);om('m-cust');}
 // 저장된 담당자가 선택 목록에 없어도 그대로 보존합니다(목록에 없으면 빈 값으로 저장되던 문제).
 function setCustMgr(value){const el=document.getElementById('c-mgr');if(!el)return;const v=value==null?'':String(value);if(v&&el.options&&!Array.from(el.options).some(o=>o.value===v)){const o=document.createElement('option');o.value=v;o.textContent=v;el.appendChild(o);}el.value=v;}
-function editCust(id){const c=_customers.find(x=>x.id===id);if(!c)return;_editCust=JSON.parse(JSON.stringify(c));document.getElementById('c-name').value=c.name;document.getElementById('c-code').value=c.code||'';setCustMgr(c.mgr);document.getElementById('c-country').value=c.country||'';document.getElementById('c-tax').value=c.tax||'영세';document.getElementById('c-biz').value=c.biz||'';document.getElementById('c-addr').value=c.addr||'';document.getElementById('c-ceo').value=c.ceo||'';document.getElementById('c-contact').value=c.contact||'';document.getElementById('c-phone').value=c.phone||'';document.getElementById('c-email').value=c.email||'';document.getElementById('c-biz-type').value=c.biz_type||'';document.getElementById('c-note').value=c.note||'';document.getElementById('c-status').value=c.status||'거래중';document.getElementById('c-supply-rate').value=c.supply_rate||'';document.getElementById('m-cust-title').textContent='거래처 수정';renderCustRetailEditor(c.id);om('m-cust');}
+function editCust(id){const c=_customers.find(x=>x.id===id);if(!c)return;_editCust=JSON.parse(JSON.stringify(c));document.getElementById('c-name').value=c.name;document.getElementById('c-code').value=c.code||'';setCustMgr(c.mgr);document.getElementById('c-country').value=c.country||'';document.getElementById('c-tax').value=c.tax||'영세';document.getElementById('c-biz').value=c.biz||'';document.getElementById('c-addr').value=c.addr||'';document.getElementById('c-ceo').value=c.ceo||'';document.getElementById('c-contact').value=c.contact||'';document.getElementById('c-phone').value=c.phone||'';document.getElementById('c-email').value=c.email||'';document.getElementById('c-biz-type').value=c.biz_type||'';document.getElementById('c-note').value=c.note||'';document.getElementById('c-status').value=c.status||'거래중';document.getElementById('c-supply-rate').value=c.supply_rate||'';document.getElementById('m-cust-title').textContent='거래처 수정';renderCustRetailEditor(c.id);globalThis.krChannelsUI?.openFor(c);om('m-cust');}
 async function saveCust(){
   const name=document.getElementById('c-name').value.trim();if(!name){alert('업체명 필수');return;}
   const obj={name,code:document.getElementById('c-code').value,mgr:document.getElementById('c-mgr').value,country:document.getElementById('c-country').value,tax:document.getElementById('c-tax').value,biz:document.getElementById('c-biz').value,addr:document.getElementById('c-addr').value,ceo:document.getElementById('c-ceo').value,contact:document.getElementById('c-contact').value,phone:document.getElementById('c-phone').value,email:document.getElementById('c-email').value,biz_type:document.getElementById('c-biz-type').value,note:document.getElementById('c-note').value,status:document.getElementById('c-status').value,supply_rate:parseFloat(document.getElementById('c-supply-rate').value)||null};
-  if(!_editCust){if(await requestRow('customers','insert',{},obj,null)){cm('m-cust');renderCustomers();}return;}
-  // 거래처 정보와 기준 소비자가 변경을 하나의 변경요청으로 묶습니다.
+  // 사업자번호가 같은 거래처가 이미 있으면 새로 만들지 않는다(국내 채널은 그 거래처에 추가).
+  const bizChanged=!_editCust||String(globalThis.KrChannels?.bizDigits(_editCust.biz)??'')!==String(globalThis.KrChannels?.bizDigits(obj.biz)??'');
+  const dup=bizChanged?globalThis.KrChannels?.findBizDuplicate(_customers,obj.biz,_editCust?.id):null;
+  if(dup){alert(`사업자번호가 같은 거래처 '${dup.name}'가 이미 있습니다. 새로 만들지 말고 그 거래처를 수정해 채널을 추가해 주세요.`);return;}
+  // 새 거래처도 국내 채널을 함께 올릴 수 있게 화면에서 id를 만든다.
+  const customerId=_editCust?_editCust.id:(globalThis.crypto?.randomUUID?.()||null);
+  const kr=globalThis.krChannelsUI&&customerId?globalThis.krChannelsUI.plan(customerId):{errors:[],changes:[]};
+  if(kr.errors.length){alert(kr.errors.join('\n'));return;}
+  if(!_editCust){
+    if(!kr.changes.length){if(await requestRow('customers','insert',{},obj,null)){cm('m-cust');(typeof refreshCustomerViews==='function'?refreshCustomerViews:renderCustomers)();}return;}
+    try{
+      const ops=[await rowChange('customers','insert',{},{id:customerId,...obj},null)];
+      for(const change of kr.changes)ops.push(await rowChange(...change));
+      if(await queueChanges(ops)){cm('m-cust');(typeof refreshCustomerViews==='function'?refreshCustomerViews:renderCustomers)();}
+    }catch(error){toast('요청 실패: '+error.message);}
+    return;
+  }
+  // 거래처 정보와 기준 소비자가·국내 채널 변경을 하나의 변경요청으로 묶습니다.
   const plan=custRetailChanges(_editCust.id);
   if(plan.errors.length){alert(plan.errors.join('\n'));return;}
-  if(!plan.changes.length){if(await requestRow('customers','update',{id:_editCust.id},obj,_editCust)){cm('m-cust');renderCustomers();}return;}
+  if(!plan.changes.length&&!kr.changes.length){if(await requestRow('customers','update',{id:_editCust.id},obj,_editCust)){cm('m-cust');(typeof refreshCustomerViews==='function'?refreshCustomerViews:renderCustomers)();}return;}
   const custChanged=Object.keys(obj).some(k=>k==='supply_rate'?(obj[k]===null?_editCust[k]!=null:Number(_editCust[k])!==obj[k]):String(_editCust[k]??'')!==String(obj[k]??''));
   try{
     const ops=[];
     if(custChanged)ops.push(await rowChange('customers','update',{id:_editCust.id},obj,_editCust));
-    for(const change of plan.changes)ops.push(await rowChange(...change));
-    if(await queueChanges(ops)){cm('m-cust');renderCustomers();}
+    for(const change of [...plan.changes,...kr.changes])ops.push(await rowChange(...change));
+    if(await queueChanges(ops)){cm('m-cust');(typeof refreshCustomerViews==='function'?refreshCustomerViews:renderCustomers)();}
   }catch(error){toast('요청 실패: '+error.message);}
 }
+// 거래처 창을 연 화면(거래처 마스터 또는 국내 거래처·채널)을 다시 그린다.
+function refreshCustomerViews(){if(_currentPage==='kr-channels')renderKrChannels();else renderCustomers();}
+// 국내 영업관리 > 거래처·채널 (kr-channels.js)
+globalThis.krChannelsUI=globalThis.KrChannelsPage?.mount({document,
+  getData:()=>({customers:_customers,channels:_krChannels,stores:_krStores,links:_krLinks,sellers:_krSellers}),
+  onNewCustomer:()=>{openNewCust();document.getElementById('c-country').value='South Korea';document.getElementById('c-tax').value='과세';globalThis.krChannelsUI?.setVisible(true);},
+  onEditCustomer:id=>editCust(id)});
+function renderKrChannels(){globalThis.krChannelsUI?.render(document.getElementById('content'),document.getElementById('topbar-actions'));}
 
 // ─── 거래처 기준 소비자가 편집 (계약상 수정 국내 소비자가) ───
 let _custRetailDraft=[], _custRetailCustomerId=null;
