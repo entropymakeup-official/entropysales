@@ -129,6 +129,20 @@ language sql immutable set search_path='' as $$
  select nullif(regexp_replace(lower(regexp_replace(regexp_replace(coalesce(p,''),'^\s*(엔트로피|ENTROPY)\s+','','i'),'\[[^]]*\]','','g')),'다이소|[\s#()/_.-]','','g'),'')
 $$;
 revoke all on function erp.product_sales_namekey(text) from public, anon, authenticated;
+-- 부자재·굿즈 판정(판매 품목과 따로 센다). 키링·케이스·퍼프·바디캡 같은 굿즈, 쇼핑백·시딩박스·선물 상자 같은 포장,
+-- 우리 제품이 아닌 것으로 보이는 협업·타사 상품을 나눈다. 판매 품목이면 null.
+-- 제품표 분류가 GWP면 굿즈다. 'N개입'처럼 제품이 든 시딩박스는 판매 품목(세트)으로 둔다. 제품표에 연결되지 않은 줄만 상품명 글자로 본다(틴트가 든 이름은 덤 굿즈가 붙은 판매 품목이라 뺀다).
+create or replace function erp.product_sales_goods(p_raw text, p_cat text, p_mapped boolean) returns text
+language sql immutable set search_path='' as $$
+ select case
+  when r ~* '루비셀|버블 ?클렌저|해핑|클리시어' and r !~* '브로우|틴트|래쉬|블리치' then '협업·타사(추정)'
+  when (p_cat='GWP' or not p_mapped) and r !~ '[0-9]+ ?개입' and r ~* '선물하기.*상자|쇼핑백|시딩 ?박스|아웃박스|프레스 ?키트|리플렛|엽서|\mpvc ?백' then '포장·상자'
+  when p_cat='GWP' then '우리 부자재·굿즈'
+  when not p_mapped and r !~* '틴트|tint' and r ~* '키링|키체인|keychain|케이스|브러쉬|브러시|퍼프|파우치|스티커|sticker|스크런치|세안 ?밴드|바디 ?캡|바디체인|수건|리유저블|믹서기|스머지 립' then '우리 부자재·굿즈'
+ end
+ from (select regexp_replace(coalesce(p_raw,''),'^\s*(\[[^]]*\]\s*)+','') r) x
+$$;
+revoke all on function erp.product_sales_goods(text,text,boolean) from public, anon, authenticated;
 
 -- 요약표 다시 만들기(내부 전용). p_from~p_to 날짜의 행을 지우고 원본에서 다시 넣는다.
 create or replace function erp.product_sales_refresh(p_from date, p_to date) returns integer
@@ -355,6 +369,11 @@ begin
  where f.d between p_from and p_to and f.q is not null
  group by f.d,f.src,f.ch,f.kind,f.code,f.raw,km.line,km.color,km.cat,km.mapped;
  get diagnostics n=row_count;
+ -- 부자재·굿즈는 '부자재·굿즈' 라인 하나로 모은다. 색상 칸 = 품목 이름(사은품은 그 이름, 제품표 연결이면 라인·색상), 분류 = 굿즈·포장·협업 묶음.
+ update erp.product_sales_daily set line='부자재·굿즈',cat=erp.product_sales_goods(raw,cat,mapped),
+  color=left(case when line='사은품' and color<>'' then color when mapped then btrim(line||' '||color)
+   else coalesce(nullif(btrim(regexp_replace(regexp_replace(regexp_replace(raw,'^\s*(\[[^]]*\]\s*)+',''),'^\s*(엔트로피|ENTROPY)(\s+makeup)?\s+','','i'),'\s*\[[^]]*\]','','g')),''),'이름 없음') end,40)
+ where d between p_from and p_to and line is not null and line<>'부자재·굿즈' and erp.product_sales_goods(raw,cat,mapped) is not null;
  update erp.product_sales_meta set refreshed_at=now(),last_from=p_from,last_to=p_to,
   full_at=case when p_from<=date '2025-01-01' then now() else full_at end where id=1;
  return n;
@@ -382,14 +401,15 @@ begin
  if (p_cmp_start is null)<>(p_cmp_end is null) or p_cmp_start>p_cmp_end or p_cmp_end-p_cmp_start>800 then raise exception 'INVALID_COMPARE'; end if;
  with r as (select * from erp.product_sales_daily where d between p_start and p_end),
  allch as (select ch,kind,max(grp) grp,max(ch_name) ch_name,max(note) note,min(d) first_all,max(d) last_all from erp.product_sales_daily group by ch,kind),
- rch as (select ch,kind,sum(qty) qty,sum(qty) filter(where not mapped and line is not null) nomap,sum(qty) filter(where line is null) noitem,max(d) last_in from r group by ch,kind)
+ rch as (select ch,kind,sum(qty) qty,sum(qty) filter(where not mapped and line is not null and line<>'부자재·굿즈') nomap,sum(qty) filter(where line is null) noitem,
+  sum(qty) filter(where line='부자재·굿즈') goods,max(d) last_in from r group by ch,kind)
  select jsonb_build_object(
   'range',jsonb_build_object('start',p_start,'end',p_end),
   'compare',case when p_cmp_start is null then null else jsonb_build_object('start',p_cmp_start,'end',p_cmp_end) end,
   'meta',(select jsonb_build_object('refreshed_at',m.refreshed_at,'full_at',m.full_at) from erp.product_sales_meta m where m.id=1),
   'stock_at',(select max(s.synced_at) from public.logistics_fassto_sync s where s.kind_code='stock' and s.error_text=''),
   'channels',coalesce((select jsonb_agg(jsonb_build_object('ch',a.ch,'kind',a.kind,'grp',a.grp,'name',a.ch_name,'note',a.note,'first',a.first_all,'last',a.last_all,
-    'qty',coalesce(x.qty,0),'nomap',coalesce(x.nomap,0),'noitem',coalesce(x.noitem,0),'last_in',x.last_in) order by a.grp,coalesce(x.qty,0) desc,a.ch_name)
+    'qty',coalesce(x.qty,0),'nomap',coalesce(x.nomap,0),'noitem',coalesce(x.noitem,0),'goods',coalesce(x.goods,0),'last_in',x.last_in) order by a.grp,coalesce(x.qty,0) desc,a.ch_name)
    from allch a left join rch x on x.ch=a.ch and x.kind=a.kind),'[]'),
   -- 품목: [kind, ch, line, color, cat, brand, qty, mapped]
   'items',coalesce((select jsonb_agg(jsonb_build_array(kind,ch,line,color,cat,brand,qty,mapped))
@@ -398,15 +418,15 @@ begin
   'cmp',coalesce((select jsonb_agg(jsonb_build_array(kind,ch,line,color,qty))
    from (select kind,ch,line,color,sum(qty) qty from erp.product_sales_daily where p_cmp_start is not null and d between p_cmp_start and p_cmp_end and kind<>'excluded' group by kind,ch,line,color) t),'[]'),
   -- (비교 기간 행에는 품목 구분 없는 채널(line=null)도 들어 있어 채널 합계에 쓴다.)
-  -- 월별: [kind, ch, 'YYYY-MM', qty]
-  'monthly',coalesce((select jsonb_agg(jsonb_build_array(kind,ch,m,qty))
-   from (select kind,ch,to_char(d,'YYYY-MM') m,sum(qty) qty from r where kind<>'excluded' group by kind,ch,to_char(d,'YYYY-MM')) t),'[]'),
+  -- 월별: [kind, ch, 'YYYY-MM', qty, 그중 부자재·굿즈 qty]
+  'monthly',coalesce((select jsonb_agg(jsonb_build_array(kind,ch,m,qty,goods))
+   from (select kind,ch,to_char(d,'YYYY-MM') m,sum(qty) qty,coalesce(sum(qty) filter(where line='부자재·굿즈'),0) goods from r where kind<>'excluded' group by kind,ch,to_char(d,'YYYY-MM')) t),'[]'),
   -- 주별: [kind, ch, line, 주 시작일(월), qty]
   'weekly',coalesce((select jsonb_agg(jsonb_build_array(kind,ch,line,w,qty))
    from (select kind,ch,line,date_trunc('week',d)::date w,sum(qty) qty from r where kind<>'excluded' and line is not null group by kind,ch,line,date_trunc('week',d)) t),'[]'),
-  -- 미연결: 제품표 바코드와 안 맞는 상품코드(수량 큰 순 300개)
+  -- 미연결: 제품표 바코드와 안 맞는 상품코드(수량 큰 순 300개, 부자재·굿즈는 뺀다)
   'unmapped',coalesce((select jsonb_agg(jsonb_build_object('src',src,'ch',ch,'code',code,'raw',raw,'line',line,'kind',kind,'qty',qty) order by qty desc)
-   from (select src,ch,kind,code,max(raw) raw,max(line) line,sum(qty) qty from r where not mapped and line is not null and kind<>'excluded'
+   from (select src,ch,kind,code,max(raw) raw,max(line) line,sum(qty) qty from r where not mapped and line is not null and line<>'부자재·굿즈' and kind<>'excluded'
     group by src,ch,kind,code,case when code='' then raw else '' end order by sum(qty) desc limit 300) t),'[]'),
   -- 파스토 가용 재고: [line, color, qty]
   'stock',coalesce((select jsonb_agg(jsonb_build_array(line,color,qty))
