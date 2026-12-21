@@ -15,7 +15,7 @@ const FIXTURE=`create role anon;create role authenticated;create schema auth;cre
  create table erp.sales_channel_product_daily(order_channel_id bigint,metric_on date,product_line_text text,option_text text,quantity integer);
  create table erp.sales_channel_daily_metric(order_channel_id bigint,metric_on date,sold_quantity integer);
  create table erp.sales_channel_order(channel_order_id bigint primary key,order_channel_id bigint,sales_on date,is_canceled boolean,record_state_code text);
- create table erp.sales_channel_order_line(channel_order_id bigint,external_sku text,product_name_snapshot text,quantity numeric,is_canceled boolean);
+ create table erp.sales_channel_order_line(channel_order_id bigint,external_sku text,product_name_snapshot text,quantity numeric,is_canceled boolean,source_extra jsonb not null default '{}');
  create table erp.kr_b2c_fassto_outbounds(account_code text,slip_no text,shop_name text,work_status text,out_date date);
  create table erp.kr_b2c_fassto_outbound_items(account_code text,slip_no text,product_code text,quantity bigint);
  create table public.products(name text,barcode text,cat text,name_eng text);
@@ -108,8 +108,10 @@ test('product_sales_line·color·guess: 라인과 색상을 나누고 구버전�
 test('product_sales_refresh: 소비자 판매·거래처 발주·무상 출고·제외로 나눠 세고 품목을 묶는다',async()=>{
  const d=await db();
  try{
-  // 미국 SKU 연결표(가짜 값): 틱톡 상품 SKU, 아마존 셀러 SKU → 제품표 바코드
-  await d.exec(`insert into erp.product_sales_code_map(code,barcode,source) values('EP-AM','8800000000017','test'),('J7-QR','8800000000001','test');
+  // 미국 SKU 연결표(가짜 값): 틱톡 상품 SKU, 아마존 셀러 SKU → 제품표 바코드. 상품코드 없는 주문은 옵션번호(sku_id)로 찾는다.
+  await d.exec(`insert into erp.product_sales_code_map(code,barcode,source) values('EP-AM','8800000000017','test'),('J7-QR','8800000000001','test'),('sku_id:900001','8800000000017','test'),('sku_id:900002','SET:8800000000017','test');
+   update erp.sales_channel_order_line set source_extra='{"sku_id":"900001"}' where product_name_snapshot='CHARM TINT Blurry Base Line';
+   insert into erp.sales_channel_order_line(channel_order_id,external_sku,product_name_snapshot,quantity,is_canceled,source_extra) values(5,null,'X Market Pick',2,false,'{"sku_id":"900002"}');
    select erp.product_sales_refresh(date '2025-01-01',(now() at time zone 'Asia/Seoul')::date);`);
   const rows=(await d.query(`select ch,kind,grp,line,color,mapped,sum(qty)::int q from erp.product_sales_daily group by 1,2,3,4,5,6 order by 1,4,5`)).rows;
   const get=(ch,kind,line)=>rows.filter(r=>r.ch===ch&&r.kind===kind&&(line===undefined||r.line===line)).reduce((s,r)=>s+r.q,0);
@@ -133,7 +135,7 @@ test('product_sales_refresh: 소비자 판매·거래처 발주·무상 출고·
    'ERP 옵션 색상은 제품표 색상으로(엠버·앰버, 앞 번호 무시), 세트는 세트·묶음, 못 읽으면 확인 필요, 색상 없는 라인의 빈 옵션은 빈칸');
   // 미국: 영문 색상 이름, 같은 상품코드의 다른 이름에서 색상 이어받기, 듀오는 세트·묶음, 못 읽으면 원래 이름
   const sh=rows.filter(r=>r.ch==='SHOPIFY').map(r=>[r.line,r.color,r.mapped,r.q]);
-  assert.deepEqual(sh,[['참 틴트','2340C 루비참',false,3],['참 틴트','2341C 오팔참',true,6],['참 틴트','세트·묶음',false,3],['참 틴트','확인 필요 · CHARM TINT Blurry Base Line',false,4]]);
+  assert.deepEqual(sh,[['참 틴트','2340C 루비참',false,3],['참 틴트','2341C 오팔참',true,6],['참 틴트','492C 앰버참',true,4],['참 틴트','세트·묶음',false,5]],'상품코드 없는 줄은 옵션번호 연결표로 색상, SET: 표시는 그 라인의 세트·묶음');
   // 이지어드민: '_V' 바코드, 블리치 원-유즈(이름 순서·띄어쓰기), 덤 표시는 떼고 라인·색상 추정
   const v=rows.filter(r=>r.ch==='10073').map(r=>[r.line,r.color,r.mapped,r.q]);
   assert.deepEqual(v,[['브로우 컬러','애쉬 브라운',false,3],['셀프 래쉬펌','세트·묶음',false,4],['원-유즈 브로우 블리치','',false,2],['원-유즈 브로우 블리치','',true,5]]);
