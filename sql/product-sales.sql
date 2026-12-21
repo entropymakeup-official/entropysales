@@ -190,8 +190,10 @@ begin
    and not exists(select 1 from erp.kr_b2c_order_lines o where o.order_detail_number=n.product_order_id)
   union all
   -- 판매처 자료 보완(무신사 MFS·카페24·카카오 선물하기 등)
-  select e.ordered_on,'ext',e.seller_code,x.seller_name,x.grp,x.kind,'보완 행(판매처 자료)',coalesce(e.product_code,''),coalesce(e.product_name,''),e.quantity
+  -- 카페24는 상품명이 없고 한 상품번호에 여러 옵션(색상)이 있어, 카페24 품목 원자료의 옵션 코드(variant_code, 예 P00000FP00CB)를 코드로 쓴다.
+  select e.ordered_on,'ext',e.seller_code,x.seller_name,x.grp,x.kind,'보완 행(판매처 자료)',coalesce(nullif(ci.variant_code,''),e.product_code,''),coalesce(e.product_name,''),e.quantity
   from erp.kr_b2c_ext_lines e join sel x on x.seller_code=e.seller_code
+  left join erp.kr_b2c_cafe24_order_items ci on e.seller_code='EXT_CAFE_ENTROPY' and ci.order_item_code=e.line_id and ci.product_code=e.product_code
   where e.ordered_on between p_from and p_to and not e.canceled
    and not exists(select 1 from erp.kr_b2c_order_lines o where o.order_detail_number=e.line_id)
    and not (e.seller_code='EXT_CAFE_ENTROPY' and exists(select 1 from erp.kr_b2c_order_lines o where o.order_number=e.order_id))
@@ -301,7 +303,12 @@ begin
   from kt
   -- 1) 바코드가 제품표와 같으면 그 품목. 'SET:<바코드>'(연결표의 세트 표시)는 그 바코드의 라인에 '세트·묶음'으로 넣는다(품목 연결은 아님).
   --    국내 판매처 코드(이지어드민·네이버·판매처 자료)는 연결표(erp.product_sales_code_map)에 있으면 그 바코드로 찾는다(국문판·협업 포장 등 제품표에 없는 코드).
-  left join erp.product_sales_code_map dmap on kt.src in ('ez','naver','ext') and dmap.code=btrim(kt.code)
+  --    카페24 옵션 코드(P…12자)는 옵션 코드로 먼저, 없으면 앞 8자리 상품번호로 찾는다.
+  left join lateral (
+   select m.code,m.barcode from erp.product_sales_code_map m
+   where kt.src in ('ez','naver','ext')
+    and m.code in (btrim(kt.code),case when kt.src='ext' and btrim(kt.code) ~ '^P[0-9A-Z]{11}$' then left(btrim(kt.code),8) end)
+   order by length(m.code) desc limit 1) dmap on true
   left join p pm on (kt.src in ('ez','inv','us','fassto') or dmap.code is not null) and pm.code=regexp_replace(coalesce(dmap.barcode,kt.code),'^SET:','')
   -- 2) 바코드가 안 맞으면 상품명이 제품표 이름과 글자로 같은 품목(다이소 전용명·파스토 자체 바코드·ERP 셀아웃 '라인 / 옵션').
   --    제품표 이름에 색상이 없으면(예: '(탈색)' 괄호 표기) 색상은 원본 글자 또는 아래 4)의 색상 찾기로 정한다.

@@ -11,6 +11,7 @@ const FIXTURE=`create role anon;create role authenticated;create schema auth;cre
  create table erp.kr_b2c_order_lines(seller_code text,order_number text,order_detail_number text,cs_text text default '',is_gift boolean default false,barcode text,product_name text,product_qty integer,ordered_on date);
  create table erp.kr_b2c_naver_lines(product_order_id text,order_id text,seller_code text,ordered_on date,product_id text,product_name text,quantity integer);
  create table erp.kr_b2c_ext_lines(seller_code text,line_id text,order_id text,ordered_on date,product_code text,product_name text,quantity integer,canceled boolean default false);
+ create table erp.kr_b2c_cafe24_order_items(order_item_code text,product_code text,variant_code text);
  create table erp.common_order_channel(order_channel_id bigint primary key,channel_code text);
  create table erp.sales_channel_product_daily(order_channel_id bigint,metric_on date,product_line_text text,option_text text,quantity integer);
  create table erp.sales_channel_daily_metric(order_channel_id bigint,metric_on date,sold_quantity integer);
@@ -34,7 +35,7 @@ const FIXTURE=`create role anon;create role authenticated;create schema auth;cre
  update public.products set name_eng='ENTROPY CHARM TINT: RUBY CHARM' where barcode='8800000000001';
  insert into erp.kr_b2c_sellers values('10072','자사몰','엔트로피','A'),('10096','공동구매','엔트로피','B'),('10184','올리브영(셀아웃)','엔트로피','D'),
   ('10088','하이퍼케이프',null,'D'),('10094','시딩(엔트로피)','엔트로피','N'),('10098','재고이동_시코르','엔트로피','N'),('10091','재고이동_아마존FBA',null,'N'),
-  ('10380','큐텐_일본',null,'X'),('10082','해외거래처',null,'X'),('10053','쿠팡','엔트로피','A'),('EXT_NAVER_SS','스마트스토어(보완)','엔트로피','A'),('10073','자사몰2','엔트로피','A'),('EXT_MUSINSA_MFS','무신사 MFS','엔트로피','A');
+  ('10380','큐텐_일본',null,'X'),('10082','해외거래처',null,'X'),('10053','쿠팡','엔트로피','A'),('EXT_NAVER_SS','스마트스토어(보완)','엔트로피','A'),('10073','자사몰2','엔트로피','A'),('EXT_MUSINSA_MFS','무신사 MFS','엔트로피','A'),('EXT_CAFE_ENTROPY','자사몰(카페24 보완)','엔트로피','A');
  insert into erp.kr_b2c_order_lines values
   ('10072','A1','A1-1','',false,'8800000000001-v5','참 틴트 루비참',3,'2026-11-03'),
   ('10072','A1','A1-2','',true,'8800000000002','오팔참 증정',1,'2026-11-03'),
@@ -166,6 +167,24 @@ test('product_sales_refresh: 소비자 판매·거래처 발주·무상 출고·
   const before=(await d.query('select sum(qty)::int s,count(*)::int n from erp.product_sales_daily')).rows[0];
   await d.query(`select erp.product_sales_refresh('2026-11-01','2026-11-30')`);
   assert.deepEqual((await d.query('select sum(qty)::int s,count(*)::int n from erp.product_sales_daily')).rows[0],before);
+ }finally{await d.close();}
+});
+
+test('product_sales_refresh: 카페24 보완 행은 옵션 코드로, 없으면 상품번호로 연결표를 찾는다',async()=>{
+ const d=await db();
+ try{
+  // 가짜 값: 카페24 상품번호 P0000AAA(옵션 2개), P0000BBB(연결표 없음)
+  await d.exec(`insert into erp.kr_b2c_ext_lines values('EXT_CAFE_ENTROPY','K1-01','K1','2026-11-13','P0000AAA','',2,false),('EXT_CAFE_ENTROPY','K2-01','K2','2026-11-13','P0000AAA','',3,false),
+    ('EXT_CAFE_ENTROPY','K3-01','K3','2026-11-13','P0000BBB','',4,false),('EXT_CAFE_ENTROPY','K4-01','K4','2026-11-13','P0000AAA','',5,false);
+   insert into erp.kr_b2c_cafe24_order_items values('K1-01','P0000AAA','P0000AAA00BA'),('K2-01','P0000AAA','P0000AAA00BB'),('K3-01','P0000BBB','P0000BBB000A'),('K4-01','P0000ZZZ','P0000ZZZ000A');
+   insert into erp.product_sales_code_map(code,barcode,source) values('P0000AAA00BA','8800000000001','test'),('P0000AAA','8800000000002','test');
+   select erp.product_sales_refresh(date '2026-11-01',date '2026-11-30');`);
+  const rows=(await d.query(`select code,line,color,mapped,sum(qty)::int q from erp.product_sales_daily where ch='EXT_CAFE_ENTROPY' group by 1,2,3,4 order by 1`)).rows;
+  assert.deepEqual(rows.map(r=>[r.code,r.line,r.color,r.mapped,r.q]),[
+   ['P0000AAA','참 틴트','2341C 오팔참',true,5],
+   ['P0000AAA00BA','참 틴트','2340C 루비참',true,2],
+   ['P0000AAA00BB','참 틴트','2341C 오팔참',true,3],
+   ['P0000BBB000A','(미연결) 상품명 없음','',false,4]],'옵션 코드 먼저, 없으면 앞 8자리 상품번호, 품목 원자료가 다른 상품이면 상품번호 그대로');
  }finally{await d.close();}
 });
 
