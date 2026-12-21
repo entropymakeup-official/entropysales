@@ -111,6 +111,7 @@
     <div class="ns" data-region="kr">국내 B2C</div>
     <div class="ni" data-region="kr" onclick="go('kr-b2c')" id="nav-kr-b2c"><i class="ti ti-shopping-cart"></i>B2C 매출 실적</div>
     <div class="ni" data-region="kr" onclick="go('kr-b2c-close')" id="nav-kr-b2c-close"><i class="ti ti-calculator"></i>B2C 결산 매출</div>
+    <div class="ni" data-region="kr" onclick="go('kr-groupbuys')" id="nav-kr-groupbuys"><i class="ti ti-users-group"></i>공구 관리</div>
     <div class="ns" data-region="kr">국내 영업관리</div>
     <div class="ni" data-region="kr" onclick="go('kr-channels')" id="nav-kr-channels"><i class="ti ti-building-store"></i>거래처·채널</div>
     <div class="ns" data-region="global">해외 B2B</div>
@@ -732,6 +733,8 @@
 <script src="kr-b2c.js?v=20261208-kr-b2c-groupbuy"></script>
 <script src="kr-b2c-close-model.js?v=20261216-backfill"></script>
 <script src="kr-b2c-close.js?v=20261216-backfill"></script>
+<script src="kr-groupbuys-model.js?v=20261221-groupbuys"></script>
+<script src="kr-groupbuys.js?v=20261221-groupbuys"></script>
 <script src="kr-channels-model.js?v=20261217-kr-channels"></script>
 <script src="kr-channels.js?v=20261217-kr-channels"></script>
 <script src="sales-overview-model.js?v=20261215-b2c-split"></script>
@@ -742,7 +745,7 @@
 <script src="product-master.js?v=20260929-2"></script>
 <link rel="stylesheet" href="dutyfree.css?v=20261109-dutyfree-1">
 <script src="dutyfree.js?v=20261109-dutyfree-1"></script>
-  <script src="app.js?v=bc2da1b5af30"></script>
+  <script src="app.js?v=39de956f8ea2"></script>
 <script>globalThis.productMaster=ProductMaster.mount({document,client:sb});</script>
 <script>globalThis.dutyfree=DutyfreeDashboard.mount({document,client:sb});</script>
 <script>globalThis.teamTasks=TeamTasks.mount({document,sb,onMessage:message=>toast(message),collectorUrl:'https://claude.ai/artifact/2gimm24MrCNiNVf8cFXLss',routineUrl:'team-tasks-routine.txt?v=20261020-team-tasks-14'});</script>
@@ -751,6 +754,7 @@
 <script>globalThis.usB2c=UsB2cPage.mountTab({doc:document,client:sb});</script>
 <script>globalThis.krB2c=KrB2cPage.mountTab({doc:document,client:sb});</script>
 <script>globalThis.krB2cClose=KrB2cClosePage.mountTab({doc:document,client:sb});</script>
+<script>globalThis.krGroupbuys=KrGroupbuysPage.mountTab({doc:document,client:sb,requests:changeRequests,notify:m=>toast(m)});</script>
 <script>globalThis.productSales=ProductSalesPage.mountTab({doc:document,client:sb});</script>
 </body>
 </html>

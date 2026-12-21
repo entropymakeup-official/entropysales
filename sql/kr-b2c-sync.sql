@@ -70,6 +70,7 @@ insert into erp.kr_b2c_source_fields(source_code, field_name, field_type) values
  ('CAFE24_ITEM','paid','bool'),('CAFE24_ITEM','canceled','bool'),
  ('CAFE24_ITEM','quantity','int'),('CAFE24_ITEM','product_price','int'),('CAFE24_ITEM','option_price','int'),('CAFE24_ITEM','additional_discount_price','int'),
  ('CAFE24_ITEM','coupon_discount_price','int'),('CAFE24_ITEM','app_item_discount_amount','int'),('CAFE24_ITEM','payment_amount','int'),
+ ('CAFE24_ITEM','product_name','text'),
  ('CAFE24_ORDER','order_id','text'),('CAFE24_ORDER','market_id','text'),('CAFE24_ORDER','order_date','ts'),('CAFE24_ORDER','payment_date','ts'),('CAFE24_ORDER','cancel_date','ts'),
  ('CAFE24_ORDER','paid','bool'),('CAFE24_ORDER','canceled','bool'),
  ('CAFE24_ORDER','order_price_amount','int'),('CAFE24_ORDER','shipping_fee','int'),('CAFE24_ORDER','shipping_fee_discount_amount','int'),('CAFE24_ORDER','coupon_shipping_fee_amount','int'),
@@ -223,7 +224,7 @@ create or replace view erp.kr_b2c_cafe24_order_items as
   (data->>'quantity')::bigint as quantity, (data->>'product_price')::bigint as product_price, (data->>'option_price')::bigint as option_price,
   (data->>'additional_discount_price')::bigint as additional_discount_price, (data->>'coupon_discount_price')::bigint as coupon_discount_price,
   (data->>'app_item_discount_amount')::bigint as app_item_discount_amount, (data->>'payment_amount')::bigint as payment_amount,
-  revision, first_seen_at, updated_at
+  revision, first_seen_at, updated_at, data->>'product_name' as product_name
  from erp.kr_b2c_source_rows where source_code = 'CAFE24_ITEM';
 
 create or replace view erp.kr_b2c_cafe24_orders as
