@@ -109,9 +109,10 @@ test('product_sales_refresh: 소비자 판매·거래처 발주·무상 출고·
  const d=await db();
  try{
   // 미국 SKU 연결표(가짜 값): 틱톡 상품 SKU, 아마존 셀러 SKU → 제품표 바코드. 상품코드 없는 주문은 옵션번호(sku_id)로 찾는다.
-  await d.exec(`insert into erp.product_sales_code_map(code,barcode,source) values('EP-AM','8800000000017','test'),('ETPN1','8800000000016','test'),('J7-QR','8800000000001','test'),('sku_id:900001','8800000000017','test'),('sku_id:900002','SET:8800000000017','test');
+  await d.exec(`insert into erp.product_sales_code_map(code,barcode,source) values('EP-AM','8800000000017','test'),('ETPN1','8800000000016','test'),('J7-QR','8800000000001','test'),('sku_id:900001','8800000000017','test'),('sku_id:900002','SET:8800000000017','test'),('name:Y Blend Box','SET:8800000000017','test'),('GF-1','GIFT:테스트 스티커','test');
    update erp.sales_channel_order_line set source_extra='{"sku_id":"900001"}' where product_name_snapshot='CHARM TINT Blurry Base Line';
-   insert into erp.sales_channel_order_line(channel_order_id,external_sku,product_name_snapshot,quantity,is_canceled,source_extra) values(5,null,'X Market Pick',2,false,'{"sku_id":"900002"}');
+   insert into erp.sales_channel_order_line(channel_order_id,external_sku,product_name_snapshot,quantity,is_canceled,source_extra) values(5,null,'X Market Pick',2,false,'{"sku_id":"900002"}'),
+    (5,null,'Y Blend Box',1,false,'{}'),(5,'GF-1','Free Gift Thing - 1ea',4,false,'{}');
    select erp.product_sales_refresh(date '2025-01-01',(now() at time zone 'Asia/Seoul')::date);`);
   const rows=(await d.query(`select ch,kind,grp,line,color,mapped,sum(qty)::int q from erp.product_sales_daily group by 1,2,3,4,5,6 order by 1,4,5`)).rows;
   const get=(ch,kind,line)=>rows.filter(r=>r.ch===ch&&r.kind===kind&&(line===undefined||r.line===line)).reduce((s,r)=>s+r.q,0);
@@ -135,7 +136,9 @@ test('product_sales_refresh: 소비자 판매·거래처 발주·무상 출고·
    'ERP 옵션 색상은 제품표 색상으로(엠버·앰버, 앞 번호 무시)·연결됨, 세트는 세트·묶음, 못 읽으면 확인 필요, 색상 없는 라인은 품목이 하나(판 표시 무시)면 연결, 제품표에 없는 라인은 미연결');
   // 미국: 영문 색상 이름, 같은 상품코드의 다른 이름에서 색상 이어받기, 듀오는 세트·묶음, 못 읽으면 원래 이름
   const sh=rows.filter(r=>r.ch==='SHOPIFY').map(r=>[r.line,r.color,r.mapped,r.q]);
-  assert.deepEqual(sh,[['참 틴트','2340C 루비참',false,3],['참 틴트','2341C 오팔참',true,6],['참 틴트','492C 앰버참',true,4],['참 틴트','세트·묶음',false,5]],'상품코드 없는 줄은 옵션번호 연결표로 색상, SET: 표시는 그 라인의 세트·묶음');
+  assert.deepEqual(sh,[['사은품','테스트 스티커',false,4],['참 틴트','2340C 루비참',false,3],['참 틴트','2341C 오팔참',true,6],['참 틴트','492C 앰버참',true,4],['참 틴트','세트·묶음',false,6]],
+   '상품코드 없는 줄은 옵션번호·상품명 연결표로 찾고, SET: 표시는 그 라인의 세트·묶음, GIFT: 표시는 사은품 라인');
+  assert.equal((await d.query(`select max(cat) c from erp.product_sales_daily where line='사은품'`)).rows[0].c,'GWP','사은품 분류는 GWP');
   // 이지어드민: '_V' 바코드, 블리치 원-유즈(이름 순서·띄어쓰기), 덤 표시는 떼고 라인·색상 추정
   const v=rows.filter(r=>r.ch==='10073').map(r=>[r.line,r.color,r.mapped,r.q]);
   assert.deepEqual(v,[['브로우 컬러','애쉬 브라운',false,3],['셀프 래쉬펌','세트·묶음',false,4],['원-유즈 브로우 블리치','',true,7]],'국내 코드도 연결표에 있으면 그 바코드로 연결');

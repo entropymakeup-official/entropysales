@@ -217,16 +217,20 @@ begin
   -- 해외 B2C(미국): 연결표(erp.product_sales_code_map)에 있는 SKU는 그 바코드로 바꾼다(SKU 그대로, 없으면 앞 'FBA'·'_'·'-'를 뗀 SKU로 찾음).
   -- 연결표에 없으면 앞 'FBA'·'_'·'-'를 뗀 SKU를 그대로 쓴다(바코드인 경우가 있다). 'FBA-'·'FBA_'처럼 겹쳐 붙어도 모두 뗀다.
   -- 상품코드가 비어 있는 틱톡 주문은 옵션번호(source_extra의 sku_id)로 연결표를 찾는다(연결표 코드 'sku_id:<번호>').
+  -- 상품코드도 옵션번호도 없으면 상품명 그대로 연결표를 찾는다(연결표 코드 'name:<상품명>', 쇼피파이 번들 앱 상품 등).
   -- 연결표 바코드가 'SET:<바코드>'이면 여러 품목이 든 세트다. 그 바코드의 라인에 '세트·묶음'으로 센다.
+  -- 연결표 바코드가 'GIFT:<이름>'이면 사은품이다. '사은품' 라인에 그 이름으로 센다(분류 GWP, 품목 연결은 아님).
   select o.sales_on,'us',c.channel_code,
    case c.channel_code when 'AMAZON' then 'Amazon(미국)' when 'TIKTOK' then 'TikTok Shop(미국)' else 'Shopify(미국)' end,
-   '해외 B2C','consumer','',coalesce(sm1.barcode,sm2.barcode,sm3.barcode,regexp_replace(btrim(coalesce(l.external_sku,'')),'^(FBA|[-_])+','')),coalesce(l.product_name_snapshot,''),l.quantity
+   '해외 B2C','consumer','',coalesce(sm1.barcode,sm2.barcode,sm3.barcode,sm4.barcode,regexp_replace(btrim(coalesce(l.external_sku,'')),'^(FBA|[-_])+','')),coalesce(l.product_name_snapshot,''),l.quantity
   from erp.sales_channel_order o join erp.common_order_channel c on c.order_channel_id=o.order_channel_id
   join erp.sales_channel_order_line l on l.channel_order_id=o.channel_order_id
   left join erp.product_sales_code_map sm1 on sm1.code=btrim(l.external_sku)
   left join erp.product_sales_code_map sm2 on sm1.code is null and sm2.code=regexp_replace(btrim(coalesce(l.external_sku,'')),'^(FBA|[-_])+','')
   left join erp.product_sales_code_map sm3 on sm1.code is null and sm2.code is null and coalesce(btrim(l.external_sku),'')=''
    and sm3.code='sku_id:'||(l.source_extra->>'sku_id')
+  left join erp.product_sales_code_map sm4 on sm1.code is null and sm2.code is null and sm3.code is null and coalesce(btrim(l.external_sku),'')=''
+   and sm4.code='name:'||btrim(coalesce(l.product_name_snapshot,''))
   where c.channel_code in ('AMAZON','TIKTOK','SHOPIFY') and o.record_state_code='posted' and not o.is_canceled and not l.is_canceled
    and o.sales_on between p_from and p_to
   union all
@@ -282,8 +286,9 @@ begin
   from k
  ), km0 as (
   select kt.src,kt.code,kt.raw,kt.ct,
-   coalesce(pm.line,nm.line,cm.line,g.g) line,
-   case when pm.line is not null and kt.code like 'SET:%' then '세트·묶음'
+   case when kt.code like 'GIFT:%' then '사은품' else coalesce(pm.line,nm.line,cm.line,g.g) end line,
+   case when kt.code like 'GIFT:%' then nullif(btrim(substring(kt.code from 6)),'')
+    when pm.line is not null and kt.code like 'SET:%' then '세트·묶음'
     when pm.line is not null then pm.color
     when nm.line is not null and nm.color<>'' then nm.color
     -- 이름으로 연결했는데 제품표 이름에 색상이 없고 그 라인에 색상 목록도 없으면(예: '셀프 키트(탈색)') 원본 글자(ERP 옵션, 파스토 '#' 뒤)를 쓴다.
@@ -291,8 +296,8 @@ begin
     when nm.line is not null and not exists(select 1 from pc where pc.line=nm.line) then
      regexp_replace(btrim(case when kt.src='erp' then split_part(kt.raw,' / ',2) else erp.product_sales_color(kt.raw) end),'^(리뉴얼|구버전|신버전|1회용|옵션 ?모름)$','')
     when nm.line is null and cm.line is not null then cm.color end fixed,
-   coalesce(nullif(pm.cat,''),nullif(nm.cat,''),nullif(cm.cat,''),lc.cat,'') cat,
-   ((pm.line is not null and kt.code not like 'SET:%') or nm.line is not null or cm.line is not null) mapped
+   case when kt.code like 'GIFT:%' then 'GWP' else coalesce(nullif(pm.cat,''),nullif(nm.cat,''),nullif(cm.cat,''),lc.cat,'') end cat,
+   kt.code not like 'GIFT:%' and ((pm.line is not null and kt.code not like 'SET:%') or nm.line is not null or cm.line is not null) mapped
   from kt
   -- 1) 바코드가 제품표와 같으면 그 품목. 'SET:<바코드>'(연결표의 세트 표시)는 그 바코드의 라인에 '세트·묶음'으로 넣는다(품목 연결은 아님).
   --    국내 판매처 코드(이지어드민·네이버·판매처 자료)는 연결표(erp.product_sales_code_map)에 있으면 그 바코드로 찾는다(국문판·협업 포장 등 제품표에 없는 코드).
