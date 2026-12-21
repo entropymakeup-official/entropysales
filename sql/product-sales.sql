@@ -310,7 +310,13 @@ begin
  ), km1 as (
   -- 4) 색상: 연결된 제품 색상 → 상품명(ERP는 옵션)에서 그 라인 색상 이름 찾기(국문·영문, 한 가지일 때만)
   --    → 여러 색이거나 세트 표시면 '세트·묶음' → 색상 있는 라인인데 못 읽으면 '확인 필요 · 원래 이름'
-  select m.src,m.code,m.raw,m.line,m.cat,m.mapped,
+  -- 매장 셀아웃(ERP '라인 / 옵션')은 라인이 제품표에 있고 옵션에서 그 라인 색상이 한 가지로 읽히면 연결한 것으로 본다.
+  -- 색상 없는 라인은 그 라인 품목이 판 표시('리뉴얼'·'구버전')를 빼고 한 가지일 때만 연결한다.
+  select m.src,m.code,m.raw,m.line,m.cat,
+   (m.mapped or (m.src='erp' and m.fixed is null and m.line is not null and not erp.product_sales_is_set(m.ct) and (
+     (dm.n=1 and exists(select 1 from p where p.line=m.line))
+     or (coalesce(dm.n,0)=0 and not exists(select 1 from pc where pc.line=m.line)
+      and (select count(distinct erp.product_sales_namekey(regexp_replace(p.name,'\(?(리뉴얼|구버전|신버전)\)?','','g'))) from p where p.line=m.line)=1)))) mapped,
    case when m.fixed is not null then m.fixed
     when dm.n=1 then dm.c
     when dm.n>1 or erp.product_sales_is_set(m.ct) then '세트·묶음'
