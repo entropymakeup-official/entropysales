@@ -307,6 +307,7 @@ function go(page,region){
   if(!B2C_PAGES[page])globalThis.usB2c?.hide();
   if(page!=='kr-b2c')globalThis.krB2c?.hide();
   if(page!=='kr-b2c-close')globalThis.krB2cClose?.hide();
+  if(page!=='kr-groupbuys')globalThis.krGroupbuys?.hide();
   if(page!=='product-sales')globalThis.productSales?.hide();
   if(page!=='dutyfree')globalThis.dutyfree?.hide();
   globalThis.invoiceSheetStatus?.show(page);
@@ -328,6 +329,7 @@ function go(page,region){
   if(page==='support'){document.getElementById('page-title').textContent='경영지원 요청';globalThis.supportRequests?.show();return;}
   if(page==='kr-b2c'){document.getElementById('page-title').textContent='국내 B2C · 매출 실적';globalThis.krB2c?.show();return;}
   if(page==='kr-b2c-close'){document.getElementById('page-title').textContent='국내 B2C · 결산 매출';globalThis.krB2cClose?.show();return;}
+  if(page==='kr-groupbuys'){document.getElementById('page-title').textContent='국내 B2C · 공구 관리';globalThis.krGroupbuys?.show();return;}
   if(page==='kr-channels'){document.getElementById('page-title').textContent='국내 영업관리 · 거래처·채널';renderKrChannels();return;}
   if(page==='product-sales'){document.getElementById('page-title').textContent='상품 판매 · 판매수량';globalThis.productSales?.show();return;}
   if(B2C_PAGES[page]){const b=B2C_PAGES[page];document.getElementById('page-title').textContent='해외 B2C · '+b.title;globalThis.usB2c?.show(b.channel);return;}
