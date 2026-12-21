@@ -215,14 +215,14 @@ begin
   group by m.metric_on
   union all
   -- 해외 B2C(미국): 연결표(erp.product_sales_code_map)에 있는 SKU는 그 바코드로 바꾼다(SKU 그대로, 없으면 앞 'FBA'·'_'·'-'를 뗀 SKU로 찾음).
-  -- 연결표에 없으면 앞 'FBA'·'_'·'-'를 뗀 SKU를 그대로 쓴다(바코드인 경우가 있다).
+  -- 연결표에 없으면 앞 'FBA'·'_'·'-'를 뗀 SKU를 그대로 쓴다(바코드인 경우가 있다). 'FBA-'·'FBA_'처럼 겹쳐 붙어도 모두 뗀다.
   select o.sales_on,'us',c.channel_code,
    case c.channel_code when 'AMAZON' then 'Amazon(미국)' when 'TIKTOK' then 'TikTok Shop(미국)' else 'Shopify(미국)' end,
-   '해외 B2C','consumer','',coalesce(sm1.barcode,sm2.barcode,regexp_replace(coalesce(l.external_sku,''),'^(FBA|[-_]+)','')),coalesce(l.product_name_snapshot,''),l.quantity
+   '해외 B2C','consumer','',coalesce(sm1.barcode,sm2.barcode,regexp_replace(btrim(coalesce(l.external_sku,'')),'^(FBA|[-_])+','')),coalesce(l.product_name_snapshot,''),l.quantity
   from erp.sales_channel_order o join erp.common_order_channel c on c.order_channel_id=o.order_channel_id
   join erp.sales_channel_order_line l on l.channel_order_id=o.channel_order_id
   left join erp.product_sales_code_map sm1 on sm1.code=btrim(l.external_sku)
-  left join erp.product_sales_code_map sm2 on sm1.code is null and sm2.code=regexp_replace(btrim(coalesce(l.external_sku,'')),'^(FBA|[-_]+)','')
+  left join erp.product_sales_code_map sm2 on sm1.code is null and sm2.code=regexp_replace(btrim(coalesce(l.external_sku,'')),'^(FBA|[-_])+','')
   where c.channel_code in ('AMAZON','TIKTOK','SHOPIFY') and o.record_state_code='posted' and not o.is_canceled and not l.is_canceled
    and o.sales_on between p_from and p_to
   union all
