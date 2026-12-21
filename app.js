@@ -92,7 +92,7 @@ globalThis.liveInventory = globalThis.LiveInventory?.mount({
   }
 });
 
-const MGRS = ['이상윤','liah','Grace','Raye','Chloe','Ethan'];
+const MGRS = ['이상윤','곽건영','liah','Grace','Raye','Chloe','Ethan'];
 const SALES_TYPES = ['Paid','FOC','GWP','Sample','Replacement','Lost'];
 // 2026-12-07: 가발주(Provisional)는 확정 전 주문이다. 매출·분석 집계에서는 status!=='Provisional'로 뺀다.
 const INV_ST = ['Provisional','Ordered','Paid','Closed','Cancelled'];
