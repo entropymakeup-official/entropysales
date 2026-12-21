@@ -23,11 +23,13 @@ const FIXTURE=`create role anon;create role authenticated;create schema auth;cre
  create table public.invoices(id uuid primary key default gen_random_uuid(),customer text,order_date date,status text);
  create table public.invoice_items(invoice_id uuid,name text,barcode text,sales_type text,qty numeric);
  create table public.consignment_settlements(customer_id uuid,month date,sold_qty integer);
- create table public.logistics_fassto_stock(product_code text,barcode text,available_qty integer);
+ create table public.logistics_fassto_stock(product_code text,barcode text,product_name text,available_qty integer);
  create table public.logistics_fassto_sync(kind_code text,synced_at timestamptz,error_text text default '');
  insert into public.products values('참 틴트 #2340C 루비참','8800000000001','틴트'),('참 틴트 #2341C 오팔참','8800000000002','틴트'),
   ('브로우 컬러 애쉬 브라운 (리뉴얼)','8800000000003','브로우'),('브로우 컬러 #애쉬 브라운 (구버전)','8800000000004','브로우'),
-  ('엔트로피 튤 글로스 샴페인 컬렉션 #2340C 벨리니','8800000000005','글로스');
+  ('엔트로피 튤 글로스 샴페인 컬렉션 #2340C 벨리니','8800000000005','글로스'),
+  ('엔트로피 셀프 키트(탈색)','8800000000006-01','브로우'),('엔트로피 셀프 키트(염색)','8800000000006-02','브로우'),
+  ('엔트로피 겹침 키트','8800000000007','브로우'),('겹침 키트 #A','8800000000008','브로우'),('겹침키트 #A','8800000000009','래쉬');
  insert into erp.kr_b2c_sellers values('10072','자사몰','엔트로피','A'),('10096','공동구매','엔트로피','B'),('10184','올리브영(셀아웃)','엔트로피','D'),
   ('10088','하이퍼케이프',null,'D'),('10094','시딩(엔트로피)','엔트로피','N'),('10098','재고이동_시코르','엔트로피','N'),('10091','재고이동_아마존FBA',null,'N'),
   ('10380','큐텐_일본',null,'X'),('10082','해외거래처',null,'X'),('10053','쿠팡','엔트로피','A'),('EXT_NAVER_SS','스마트스토어(보완)','엔트로피','A'),('EXT_MUSINSA_MFS','무신사 MFS','엔트로피','A');
@@ -49,8 +51,9 @@ const FIXTURE=`create role anon;create role authenticated;create schema auth;cre
   ('10072','Z1','Z1-1','',false,'9999','엔트로피 버블클렌저',8,'2026-11-09');
  insert into erp.kr_b2c_naver_lines values('PO1','N1','EXT_NAVER_SS','2026-11-11','111','참 틴트 #2341C',2),('PO2','A1','EXT_NAVER_SS','2026-11-11','111','참 틴트',9);
  insert into erp.kr_b2c_ext_lines values('EXT_MUSINSA_MFS','M1','M1','2026-11-12','ETP1','해핑 헤어 집게핀',3,false),('EXT_MUSINSA_MFS','M2','M2','2026-11-12','ETP2','브로우 컬러',4,true);
- insert into erp.common_order_channel values(1,'OLIVEYOUNG'),(2,'CAFE24'),(3,'COUPANG'),(4,'AMAZON'),(5,'TIKTOK');
- insert into erp.sales_channel_product_daily values(1,'2026-10-20','참 틴트','C5 엠버참',11),(2,'2026-10-20','참 틴트','루비참',99);
+ insert into erp.common_order_channel values(1,'OLIVEYOUNG'),(2,'CAFE24'),(3,'COUPANG'),(4,'AMAZON'),(5,'TIKTOK'),(6,'DAISO');
+ insert into erp.sales_channel_product_daily values(1,'2026-10-20','참 틴트','C5 엠버참',11),(2,'2026-10-20','참 틴트','루비참',99),
+  (6,'2026-10-21','셀프 키트','탈색',7),(6,'2026-10-21','셀프 키트','염색',5),(6,'2026-10-21','셀프키트 / 탈색','x',1),(6,'2026-10-21','겹침 키트','A',2);
  insert into erp.sales_channel_daily_metric values(3,'2026-08-01',10),(3,'2026-09-01',10);
  insert into erp.sales_channel_order values(1,4,'2026-11-02',false,'posted'),(2,5,'2026-11-02',false,'posted'),(3,4,'2026-11-02',true,'posted'),(4,4,'2026-11-02',false,'draft');
  insert into erp.sales_channel_order_line values(1,'FBA8800000000001','Charm Tint Ruby',2,false),(1,'X9','x',1,true),(2,'EP-1','CHARM TINT #2341C Opal Charm',5,false),(3,'FBA8800000000001','c',7,false),(4,'FBA8800000000001','c',7,false);
@@ -60,8 +63,8 @@ const FIXTURE=`create role anon;create role authenticated;create schema auth;cre
   ('00000000-0000-0000-0000-00000000000a','참 틴트','8800000000001','Lost',3),('00000000-0000-0000-0000-00000000000b','참 틴트','8800000000001','Paid',12),('00000000-0000-0000-0000-00000000000c','참 틴트','8800000000001','Paid',999);
  insert into public.consignment_settlements select id,'2026-11-01',15 from public.customers where name='국내상사';
  insert into erp.kr_b2c_fassto_outbounds values('a','S1','다이소 남사센터','DONE','2026-11-18'),('a','S2','다이소 부산센터','CANCEL',null);
- insert into erp.kr_b2c_fassto_outbound_items values('a','S1','F1',24),('a','S2','F1',99);
- insert into public.logistics_fassto_stock values('F1','8800000000001',500),('F2','8800000000003',40);
+ insert into erp.kr_b2c_fassto_outbound_items values('a','S1','F1',24),('a','S2','F1',99),('a','S1','F3',10);
+ insert into public.logistics_fassto_stock values('F1','8800000000001','참 틴트',500),('F2','8800000000003','브로우 컬러',40),('F3','9900000000001','엔트로피 다이소 셀프 키트 #탈색',60);
  insert into public.logistics_fassto_sync values('stock','2026-12-16 01:00+00','');`;
 
 async function db(){const d=new PGlite();await d.exec(FIXTURE);await d.exec(fs.readFileSync(path.join(__dirname,'../sql/product-sales.sql'),'utf8'));return d;}
@@ -114,6 +117,12 @@ test('product_sales_refresh: 소비자 판매·거래처 발주·무상 출고·
   assert.equal(rows.filter(r=>r.q===999).length,0,'취소 인보이스 제외');
   assert.equal(get('CONSIGN:국내상사','consumer'),15);
   assert.equal(get('FASSTO:DAISO','order','참 틴트'),24,'파스토 상품코드 → 재고 표 바코드, 완료 출고만');
+  // 바코드가 안 맞으면 제품표 이름과 글자로 같은 품목(다이소 전용명·파스토 자체 바코드)
+  const fk=rows.find(r=>r.ch==='FASSTO:DAISO'&&r.line==='셀프 키트');assert.deepEqual([fk.color,fk.mapped,fk.q],['탈색',true,10],'파스토 이름 → 제품표 이름');
+  const dz=rows.filter(r=>r.ch==='ERP:DAISO'&&r.line==='셀프 키트').map(r=>[r.color,r.mapped,r.q]);
+  assert.deepEqual(dz,[['염색',true,5],['탈색',true,7]],'ERP 라인 / 옵션 → 제품표 이름, 색상은 옵션 글자');
+  assert.equal(rows.find(r=>r.ch==='ERP:DAISO'&&r.q===1).mapped,false,'글자가 완전히 같지 않으면 연결하지 않는다');
+  assert.equal(rows.find(r=>r.ch==='ERP:DAISO'&&r.q===2).mapped,false,'같은 이름이 서로 다른 품목을 가리키면 연결하지 않는다');
   // 다시 돌려도 겹치지 않는다
   const before=(await d.query('select sum(qty)::int s,count(*)::int n from erp.product_sales_daily')).rows[0];
   await d.query(`select erp.product_sales_refresh('2026-11-01','2026-11-30')`);
@@ -137,6 +146,7 @@ test('get_product_sales: 회사 계정만, 기간·비교 기간·채널 목록�
   assert.ok(r.monthly.some(x=>x[1]==='CONSIGN:국내상사'&&x[2]==='2026-11'&&x[3]==15));
   assert.ok(r.unmapped.some(x=>x.raw==='엔트로피 버블클렌저'&&x.qty==8));
   assert.deepEqual(r.stock.find(x=>x[0]==='참 틴트'),['참 틴트','2340C 루비참',500]);
+  assert.ok(!r.unmapped.some(x=>x.ch==='FASSTO:DAISO'),'이름으로 연결된 파스토 출고는 미연결 목록에 없다');
   assert.ok(r.meta.refreshed_at);assert.ok(r.stock_at);
   await assert.rejects(()=>d.query(`select public.get_product_sales('2026-11-30','2026-11-01')`),/INVALID_RANGE/);
   await assert.rejects(()=>d.query(`select public.get_product_sales('2026-11-01','2026-11-30','2026-10-01',null)`),/INVALID_COMPARE/);

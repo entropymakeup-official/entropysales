@@ -87,6 +87,13 @@ language sql immutable set search_path='' as $$
  end
 $$;
 revoke all on function erp.product_sales_line(text), erp.product_sales_color(text), erp.product_sales_guess(text) from public, anon, authenticated;
+-- 이름 맞춤 열쇠: 바코드가 제품표와 다를 때(다이소 전용명·파스토 자체 바코드·ERP '라인 / 옵션' 글자) 제품표 이름과 글자로 맞춘다.
+-- 앞의 '엔트로피', '다이소', [포장완료] 같은 표시, 띄어쓰기·#·괄호·/·-·.·_ 를 떼고 소문자로 비교한다(완전히 같을 때만 연결).
+create or replace function erp.product_sales_namekey(p text) returns text
+language sql immutable set search_path='' as $$
+ select nullif(regexp_replace(lower(regexp_replace(regexp_replace(coalesce(p,''),'^\s*(엔트로피|ENTROPY)\s+','','i'),'\[[^]]*\]','','g')),'다이소|[\s#()/_.-]','','g'),'')
+$$;
+revoke all on function erp.product_sales_namekey(text) from public, anon, authenticated;
 
 -- 요약표 다시 만들기(내부 전용). p_from~p_to 날짜의 행을 지우고 원본에서 다시 넣는다.
 create or replace function erp.product_sales_refresh(p_from date, p_to date) returns integer
@@ -199,35 +206,45 @@ begin
   from public.consignment_settlements s join public.customers c on c.id=s.customer_id
   where s.month between p_from and p_to and coalesce(s.sold_qty,0)<>0
   union all
-  -- 파스토 다이소 센터 출고 = 다이소 입고(2026-11-05부터 자료).
+  -- 파스토 다이소 센터 출고 = 다이소 입고(2026-11-05부터 자료). 상품명은 파스토 재고 표의 이름(없으면 파스토 상품코드).
   select o.out_date,'fassto','FASSTO:DAISO','다이소 입고(파스토 출고)','국내 매장','order','매장 입고(파스토 출고, 2026-11-05부터)',
-   coalesce((select max(st.barcode) from public.logistics_fassto_stock st where st.product_code=it.product_code and coalesce(st.barcode,'')<>''),it.product_code),it.product_code,it.quantity
+   coalesce((select max(st.barcode) from public.logistics_fassto_stock st where st.product_code=it.product_code and coalesce(st.barcode,'')<>''),it.product_code),
+   coalesce((select max(st.product_name) from public.logistics_fassto_stock st where st.product_code=it.product_code and coalesce(st.product_name,'')<>''),it.product_code),it.quantity
   from erp.kr_b2c_fassto_outbounds o join erp.kr_b2c_fassto_outbound_items it on it.account_code=o.account_code and it.slip_no=o.slip_no
   where o.shop_name like '다이소%' and o.work_status='DONE' and o.out_date between p_from and p_to
  ), p as (
   select b.code,b.name,b.cat,erp.product_sales_line(b.name) line,erp.product_sales_color(b.name) color
   from (select btrim(barcode) code,max(name) name,max(coalesce(cat,'')) cat from public.products where coalesce(btrim(barcode),'')<>'' group by btrim(barcode)) b
+ ), pn as (
+  -- 제품표 이름 열쇠 → 품목. 같은 열쇠가 서로 다른 라인·색상을 가리키면 연결하지 않는다.
+  select k,min(line) line,min(color) color,max(cat) cat from (
+   select erp.product_sales_namekey(x.name) k,erp.product_sales_line(x.name) line,erp.product_sales_color(x.name) color,coalesce(x.cat,'') cat
+   from public.products x where coalesce(btrim(x.barcode),'')<>'') t
+  where k is not null and line is not null group by k having count(distinct (line,color))=1
  ), linecat as (
   select line,mode() within group (order by cat) cat from p where cat<>'' and line is not null group by line
  ), k as (
   select distinct src,code,raw from f where src not in ('rg','consign')
  ), km as (
   select k.src,k.code,k.raw,
-   coalesce(pm.line,cm.line,g.g) line,
-   coalesce(pm.color,cm.color,case when k.src='erp' then btrim(split_part(k.raw,' / ',2)) else erp.product_sales_color(k.raw) end,'') color,
-   coalesce(nullif(pm.cat,''),nullif(cm.cat,''),lc.cat,'') cat,
-   (pm.line is not null or cm.line is not null) mapped
+   coalesce(pm.line,nm.line,cm.line,g.g) line,
+   coalesce(pm.color,nullif(nm.color,''),cm.color,case when k.src='erp' then btrim(split_part(k.raw,' / ',2)) else erp.product_sales_color(k.raw) end,'') color,
+   coalesce(nullif(pm.cat,''),nullif(nm.cat,''),nullif(cm.cat,''),lc.cat,'') cat,
+   (pm.line is not null or nm.line is not null or cm.line is not null) mapped
   from k
   -- 1) 바코드가 제품표와 같으면 그 품목
   left join p pm on k.src in ('ez','inv','us','fassto') and pm.code=k.code
-  -- 2) 상품명으로 라인을 추정하고, 상품명의 색상 번호('#2340C')가 그 라인 제품과 같으면 그 품목
+  -- 2) 바코드가 안 맞으면 상품명이 제품표 이름과 글자로 같은 품목(다이소 전용명·파스토 자체 바코드·ERP 셀아웃 '라인 / 옵션').
+  --    제품표 이름에 색상이 없으면(예: '(탈색)' 괄호 표기) 색상은 원본 글자(ERP 옵션, 파스토 '#' 뒤)를 쓴다.
+  left join pn nm on pm.line is null and nm.k=erp.product_sales_namekey(k.raw)
+  -- 3) 상품명으로 라인을 추정하고, 상품명의 색상 번호('#2340C')가 그 라인 제품과 같으면 그 품목
   cross join lateral (select erp.product_sales_guess(case when k.src='erp' then split_part(k.raw,' / ',1)||' '||k.raw else k.raw end) g) g
   left join lateral (
    select p2.line,p2.color,p2.cat from p p2
-   where pm.line is null and g.g is not null and p2.line=g.g and substring(k.raw from '([0-9]{3,4}C)\M') is not null
+   where pm.line is null and nm.line is null and g.g is not null and p2.line=g.g and substring(k.raw from '([0-9]{3,4}C)\M') is not null
     and p2.name ~ ('#'||substring(k.raw from '([0-9]{3,4}C)\M')||'\M')
    order by p2.name limit 1) cm on true
-  left join linecat lc on lc.line=coalesce(pm.line,cm.line,g.g)
+  left join linecat lc on lc.line=coalesce(pm.line,nm.line,cm.line,g.g)
  )
  insert into erp.product_sales_daily(d,src,ch,ch_name,grp,kind,note,code,raw,line,color,cat,brand,mapped,qty)
  select f.d,f.src,f.ch,max(f.ch_name),max(f.grp),f.kind,max(f.note),f.code,f.raw,
