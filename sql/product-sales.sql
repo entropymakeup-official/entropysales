@@ -217,6 +217,7 @@ begin
   -- 해외 B2C(미국): 연결표(erp.product_sales_code_map)에 있는 SKU는 그 바코드로 바꾼다(SKU 그대로, 없으면 앞 'FBA'·'_'·'-'를 뗀 SKU로 찾음).
   -- 연결표에 없으면 앞 'FBA'·'_'·'-'를 뗀 SKU를 그대로 쓴다(바코드인 경우가 있다). 'FBA-'·'FBA_'처럼 겹쳐 붙어도 모두 뗀다.
   -- 상품코드가 비어 있는 틱톡 주문은 옵션번호(source_extra의 sku_id)로 연결표를 찾는다(연결표 코드 'sku_id:<번호>').
+  -- 연결표 바코드가 'SET:<바코드>'이면 여러 품목이 든 세트다. 그 바코드의 라인에 '세트·묶음'으로 센다.
   select o.sales_on,'us',c.channel_code,
    case c.channel_code when 'AMAZON' then 'Amazon(미국)' when 'TIKTOK' then 'TikTok Shop(미국)' else 'Shopify(미국)' end,
    '해외 B2C','consumer','',coalesce(sm1.barcode,sm2.barcode,sm3.barcode,regexp_replace(btrim(coalesce(l.external_sku,'')),'^(FBA|[-_])+','')),coalesce(l.product_name_snapshot,''),l.quantity
@@ -282,7 +283,8 @@ begin
  ), km0 as (
   select kt.src,kt.code,kt.raw,kt.ct,
    coalesce(pm.line,nm.line,cm.line,g.g) line,
-   case when pm.line is not null then pm.color
+   case when pm.line is not null and kt.code like 'SET:%' then '세트·묶음'
+    when pm.line is not null then pm.color
     when nm.line is not null and nm.color<>'' then nm.color
     -- 이름으로 연결했는데 제품표 이름에 색상이 없고 그 라인에 색상 목록도 없으면(예: '셀프 키트(탈색)') 원본 글자(ERP 옵션, 파스토 '#' 뒤)를 쓴다.
     -- 단 '리뉴얼'·'구버전'·'1회용'·'옵션 모름' 같은 판 표시는 색상이 아니라 빈칸.
@@ -290,10 +292,10 @@ begin
      regexp_replace(btrim(case when kt.src='erp' then split_part(kt.raw,' / ',2) else erp.product_sales_color(kt.raw) end),'^(리뉴얼|구버전|신버전|1회용|옵션 ?모름)$','')
     when nm.line is null and cm.line is not null then cm.color end fixed,
    coalesce(nullif(pm.cat,''),nullif(nm.cat,''),nullif(cm.cat,''),lc.cat,'') cat,
-   (pm.line is not null or nm.line is not null or cm.line is not null) mapped
+   ((pm.line is not null and kt.code not like 'SET:%') or nm.line is not null or cm.line is not null) mapped
   from kt
-  -- 1) 바코드가 제품표와 같으면 그 품목
-  left join p pm on kt.src in ('ez','inv','us','fassto') and pm.code=kt.code
+  -- 1) 바코드가 제품표와 같으면 그 품목. 'SET:<바코드>'(연결표의 세트 표시)는 그 바코드의 라인에 '세트·묶음'으로 넣는다(품목 연결은 아님).
+  left join p pm on kt.src in ('ez','inv','us','fassto') and pm.code=regexp_replace(kt.code,'^SET:','')
   -- 2) 바코드가 안 맞으면 상품명이 제품표 이름과 글자로 같은 품목(다이소 전용명·파스토 자체 바코드·ERP 셀아웃 '라인 / 옵션').
   --    제품표 이름에 색상이 없으면(예: '(탈색)' 괄호 표기) 색상은 원본 글자 또는 아래 4)의 색상 찾기로 정한다.
   left join pn nm on pm.line is null and nm.k=erp.product_sales_namekey(kt.raw)
