@@ -60,7 +60,7 @@ const FIXTURE=`create role anon;create role authenticated;create schema auth;cre
  insert into erp.common_order_channel values(1,'OLIVEYOUNG'),(2,'CAFE24'),(3,'COUPANG'),(4,'AMAZON'),(5,'TIKTOK'),(6,'DAISO'),(7,'SHOPIFY');
  insert into erp.sales_channel_product_daily values(1,'2026-10-20','참 틴트','C5 엠버참',11),(2,'2026-10-20','참 틴트','루비참',99),
   (6,'2026-10-21','셀프 키트','탈색',7),(6,'2026-10-21','셀프 키트','염색',5),(6,'2026-10-22','셀프 밤','리뉴얼',3),(6,'2026-10-21','셀프키트 / 탈색','x',1),(6,'2026-10-21','겹침 키트','A',2),
-  (1,'2026-10-21','참 틴트','세트',4),(1,'2026-10-21','참 틴트','옵션 모름',1),(1,'2026-10-21','셀프 래쉬펌','',2);
+  (1,'2026-10-21','참 틴트','세트',4),(1,'2026-10-21','참 틴트','옵션 모름',1),(1,'2026-10-21','셀프 래쉬펌','',2),(1,'2026-10-21','원유즈 브로우 블리치','1회용',6);
  insert into erp.sales_channel_daily_metric values(3,'2026-08-01',10),(3,'2026-09-01',10);
  insert into erp.sales_channel_order values(5,7,'2026-11-02',false,'posted'),(1,4,'2026-11-02',false,'posted'),(2,5,'2026-11-02',false,'posted'),(3,4,'2026-11-02',true,'posted'),(4,4,'2026-11-02',false,'draft');
  insert into erp.sales_channel_order_line values(5,'EP-RU','CHARM TINT Glossy Gel Line - RUBY CHARM',1,false),(5,'EP-RU','CHARM TINT Glossy Gel Line',2,false),
@@ -130,10 +130,10 @@ test('product_sales_refresh: 소비자 판매·거래처 발주·무상 출고·
   assert.equal(get('EXT_MUSINSA_MFS','consumer'),3,'취소된 보완 행 제외');
   assert.equal(rows.find(r=>r.ch==='EXT_MUSINSA_MFS').line,'(미연결) 해핑 헤어 집게핀');
   const zz=rows.find(r=>r.line?.includes('버블클렌저'));assert.equal(zz.mapped,false);
-  assert.equal(get('ERP:OLIVEYOUNG','consumer'),18);
-  const oy=rows.filter(r=>r.ch==='ERP:OLIVEYOUNG').map(r=>[r.line,r.color,r.q]);
-  assert.deepEqual(oy,[['셀프 래쉬펌','',2],['참 틴트','492C 앰버참',11],['참 틴트','세트·묶음',4],['참 틴트','확인 필요 · 옵션 모름',1]],
-   'ERP 옵션 색상은 제품표 색상으로(엠버·앰버, 앞 번호 무시), 세트는 세트·묶음, 못 읽으면 확인 필요, 색상 없는 라인의 빈 옵션은 빈칸');
+  assert.equal(get('ERP:OLIVEYOUNG','consumer'),24);
+  const oy=rows.filter(r=>r.ch==='ERP:OLIVEYOUNG').map(r=>[r.line,r.color,r.mapped,r.q]);
+  assert.deepEqual(oy,[['셀프 래쉬펌','',false,2],['원-유즈 브로우 블리치','',true,6],['참 틴트','492C 앰버참',true,11],['참 틴트','세트·묶음',false,4],['참 틴트','확인 필요 · 옵션 모름',false,1]],
+   'ERP 옵션 색상은 제품표 색상으로(엠버·앰버, 앞 번호 무시)·연결됨, 세트는 세트·묶음, 못 읽으면 확인 필요, 색상 없는 라인은 품목이 하나(판 표시 무시)면 연결, 제품표에 없는 라인은 미연결');
   // 미국: 영문 색상 이름, 같은 상품코드의 다른 이름에서 색상 이어받기, 듀오는 세트·묶음, 못 읽으면 원래 이름
   const sh=rows.filter(r=>r.ch==='SHOPIFY').map(r=>[r.line,r.color,r.mapped,r.q]);
   assert.deepEqual(sh,[['사은품','테스트 스티커',false,4],['참 틴트','2340C 루비참',false,3],['참 틴트','2341C 오팔참',true,6],['참 틴트','492C 앰버참',true,4],['참 틴트','세트·묶음',false,6]],
