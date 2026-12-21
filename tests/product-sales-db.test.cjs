@@ -64,7 +64,7 @@ const FIXTURE=`create role anon;create role authenticated;create schema auth;cre
  insert into erp.sales_channel_daily_metric values(3,'2026-08-01',10),(3,'2026-09-01',10);
  insert into erp.sales_channel_order values(5,7,'2026-11-02',false,'posted'),(1,4,'2026-11-02',false,'posted'),(2,5,'2026-11-02',false,'posted'),(3,4,'2026-11-02',true,'posted'),(4,4,'2026-11-02',false,'draft');
  insert into erp.sales_channel_order_line values(5,'EP-RU','CHARM TINT Glossy Gel Line - RUBY CHARM',1,false),(5,'EP-RU','CHARM TINT Glossy Gel Line',2,false),
-  (5,'','[ENTROPY] Charm tint DUO',3,false),(5,'','CHARM TINT Blurry Base Line',4,false),(5,'_8800000000002','ENTROPY Makeup 2-in-1 Charm Lip & Cheek Gloss Tint Keychain',6,false),(1,'FBA8800000000001','Charm Tint Ruby',2,false),(1,'X9','x',1,true),(2,'EP-1','CHARM TINT #2341C Opal Charm',5,false),(3,'FBA8800000000001','c',7,false),(4,'FBA8800000000001','c',7,false);
+  (5,'','[ENTROPY] Charm tint DUO',3,false),(5,'','CHARM TINT Blurry Base Line',4,false),(5,'_8800000000002','ENTROPY Makeup 2-in-1 Charm Lip & Cheek Gloss Tint Keychain',6,false),(1,'FBA8800000000001','Charm Tint Ruby',2,false),(1,'X9','x',1,true),(2,'EP-1','CHARM TINT #2341C Opal Charm',5,false),(2,'EP-AM','CHARM TINT Glossy Gel Line',4,false),(1,'J7-QR','Juicy Glow Lip Tint',3,false),(3,'FBA8800000000001','c',7,false),(4,'FBA8800000000001','c',7,false);
  insert into public.customers(name,country) values('해외상사','Japan'),('국내상사','South Korea');
  insert into public.invoices(id,customer,order_date,status) values('00000000-0000-0000-0000-00000000000a','해외상사','2026-11-15','Paid'),('00000000-0000-0000-0000-00000000000b','국내상사','2026-11-16','Ordered'),('00000000-0000-0000-0000-00000000000c','해외상사','2026-11-17','Cancelled');
  insert into public.invoice_items values('00000000-0000-0000-0000-00000000000a','참 틴트 오팔참','8800000000002','Paid',100),('00000000-0000-0000-0000-00000000000a','참 틴트','8800000000001','FOC',10),
@@ -108,6 +108,9 @@ test('product_sales_line·color·guess: 라인과 색상을 나누고 구버전�
 test('product_sales_refresh: 소비자 판매·거래처 발주·무상 출고·제외로 나눠 세고 품목을 묶는다',async()=>{
  const d=await db();
  try{
+  // 미국 SKU 연결표(가짜 값): 틱톡 상품 SKU, 아마존 셀러 SKU → 제품표 바코드
+  await d.exec(`insert into erp.product_sales_code_map(code,barcode,source) values('EP-AM','8800000000017','test'),('J7-QR','8800000000001','test');
+   select erp.product_sales_refresh(date '2025-01-01',(now() at time zone 'Asia/Seoul')::date);`);
   const rows=(await d.query(`select ch,kind,grp,line,color,mapped,sum(qty)::int q from erp.product_sales_daily group by 1,2,3,4,5,6 order by 1,4,5`)).rows;
   const get=(ch,kind,line)=>rows.filter(r=>r.ch===ch&&r.kind===kind&&(line===undefined||r.line===line)).reduce((s,r)=>s+r.q,0);
   assert.equal(get('10072','consumer','참 틴트'),3,'취소 제외, 바코드 버전 표시 떼고 연결');
@@ -137,7 +140,9 @@ test('product_sales_refresh: 소비자 판매·거래처 발주·무상 출고·
   assert.equal(get('ERP:CAFE24','excluded'),99,'ERP 온라인은 대조용');
   assert.equal(get('ERP_COUPANG_RG','consumer'),9,'로켓그로스 = ERP 쿠팡 − 이지어드민 쿠팡, 2026-08-31까지');
   assert.equal(rows.find(r=>r.ch==='ERP_COUPANG_RG').line,null,'품목 구분 없음');
-  assert.equal(get('AMAZON','consumer','참 틴트'),2,'FBA 떼고 바코드, 취소·draft 제외');
+  assert.equal(get('AMAZON','consumer','참 틴트'),5,'FBA 떼고 바코드, 연결표 SKU는 바코드로, 취소·draft 제외');
+  assert.ok(rows.filter(r=>r.ch==='AMAZON').every(r=>r.mapped),'연결표로 바꾼 아마존 SKU는 연결됨');
+  assert.deepEqual(rows.filter(r=>r.ch==='TIKTOK').map(r=>[r.line,r.color,r.mapped,r.q]),[['참 틴트','2341C 오팔참',true,5],['참 틴트','492C 앰버참',true,4]],'틱톡 상품 SKU는 연결표로 바코드');
   const tt=rows.find(r=>r.ch==='TIKTOK');assert.deepEqual([tt.line,tt.color,tt.mapped,tt.q],['참 틴트','2341C 오팔참',true,5]);
   assert.equal(get('INV:해외상사','order'),100);assert.equal(rows.find(r=>r.ch==='INV:해외상사').grp,'해외 B2B');
   assert.equal(get('INV:국내상사','order'),12);assert.equal(rows.find(r=>r.ch==='INV:국내상사').grp,'국내 B2B');
