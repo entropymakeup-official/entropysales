@@ -109,7 +109,7 @@ test('product_sales_refresh: 소비자 판매·거래처 발주·무상 출고·
  const d=await db();
  try{
   // 미국 SKU 연결표(가짜 값): 틱톡 상품 SKU, 아마존 셀러 SKU → 제품표 바코드. 상품코드 없는 주문은 옵션번호(sku_id)로 찾는다.
-  await d.exec(`insert into erp.product_sales_code_map(code,barcode,source) values('EP-AM','8800000000017','test'),('J7-QR','8800000000001','test'),('sku_id:900001','8800000000017','test'),('sku_id:900002','SET:8800000000017','test');
+  await d.exec(`insert into erp.product_sales_code_map(code,barcode,source) values('EP-AM','8800000000017','test'),('ETPN1','8800000000016','test'),('J7-QR','8800000000001','test'),('sku_id:900001','8800000000017','test'),('sku_id:900002','SET:8800000000017','test');
    update erp.sales_channel_order_line set source_extra='{"sku_id":"900001"}' where product_name_snapshot='CHARM TINT Blurry Base Line';
    insert into erp.sales_channel_order_line(channel_order_id,external_sku,product_name_snapshot,quantity,is_canceled,source_extra) values(5,null,'X Market Pick',2,false,'{"sku_id":"900002"}');
    select erp.product_sales_refresh(date '2025-01-01',(now() at time zone 'Asia/Seoul')::date);`);
@@ -138,7 +138,7 @@ test('product_sales_refresh: 소비자 판매·거래처 발주·무상 출고·
   assert.deepEqual(sh,[['참 틴트','2340C 루비참',false,3],['참 틴트','2341C 오팔참',true,6],['참 틴트','492C 앰버참',true,4],['참 틴트','세트·묶음',false,5]],'상품코드 없는 줄은 옵션번호 연결표로 색상, SET: 표시는 그 라인의 세트·묶음');
   // 이지어드민: '_V' 바코드, 블리치 원-유즈(이름 순서·띄어쓰기), 덤 표시는 떼고 라인·색상 추정
   const v=rows.filter(r=>r.ch==='10073').map(r=>[r.line,r.color,r.mapped,r.q]);
-  assert.deepEqual(v,[['브로우 컬러','애쉬 브라운',false,3],['셀프 래쉬펌','세트·묶음',false,4],['원-유즈 브로우 블리치','',false,2],['원-유즈 브로우 블리치','',true,5]]);
+  assert.deepEqual(v,[['브로우 컬러','애쉬 브라운',false,3],['셀프 래쉬펌','세트·묶음',false,4],['원-유즈 브로우 블리치','',true,7]],'국내 코드도 연결표에 있으면 그 바코드로 연결');
   assert.equal(get('ERP:CAFE24','excluded'),99,'ERP 온라인은 대조용');
   assert.equal(get('ERP_COUPANG_RG','consumer'),9,'로켓그로스 = ERP 쿠팡 − 이지어드민 쿠팡, 2026-08-31까지');
   assert.equal(rows.find(r=>r.ch==='ERP_COUPANG_RG').line,null,'품목 구분 없음');
