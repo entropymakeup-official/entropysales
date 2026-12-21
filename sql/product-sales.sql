@@ -300,7 +300,9 @@ begin
    kt.code not like 'GIFT:%' and ((pm.line is not null and kt.code not like 'SET:%') or nm.line is not null or cm.line is not null) mapped
   from kt
   -- 1) 바코드가 제품표와 같으면 그 품목. 'SET:<바코드>'(연결표의 세트 표시)는 그 바코드의 라인에 '세트·묶음'으로 넣는다(품목 연결은 아님).
-  left join p pm on kt.src in ('ez','inv','us','fassto') and pm.code=regexp_replace(kt.code,'^SET:','')
+  --    국내 판매처 코드(이지어드민·네이버·판매처 자료)는 연결표(erp.product_sales_code_map)에 있으면 그 바코드로 찾는다(국문판·협업 포장 등 제품표에 없는 코드).
+  left join erp.product_sales_code_map dmap on kt.src in ('ez','naver','ext') and dmap.code=btrim(kt.code)
+  left join p pm on (kt.src in ('ez','inv','us','fassto') or dmap.code is not null) and pm.code=regexp_replace(coalesce(dmap.barcode,kt.code),'^SET:','')
   -- 2) 바코드가 안 맞으면 상품명이 제품표 이름과 글자로 같은 품목(다이소 전용명·파스토 자체 바코드·ERP 셀아웃 '라인 / 옵션').
   --    제품표 이름에 색상이 없으면(예: '(탈색)' 괄호 표기) 색상은 원본 글자 또는 아래 4)의 색상 찾기로 정한다.
   left join pn nm on pm.line is null and nm.k=erp.product_sales_namekey(kt.raw)
