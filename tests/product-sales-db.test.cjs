@@ -29,7 +29,7 @@ const FIXTURE=`create role anon;create role authenticated;create schema auth;cre
   ('브로우 컬러 애쉬 브라운 (리뉴얼)','8800000000003','브로우'),('브로우 컬러 #애쉬 브라운 (구버전)','8800000000004','브로우'),
   ('엔트로피 튤 글로스 샴페인 컬렉션 #2340C 벨리니','8800000000005','글로스'),
   ('엔트로피 셀프 키트(탈색)','8800000000006-01','브로우'),('엔트로피 셀프 키트(염색)','8800000000006-02','브로우'),
-  ('엔트로피 겹침 키트','8800000000007','브로우'),('겹침 키트 #A','8800000000008','브로우'),('겹침키트 #A','8800000000009','래쉬'),('원-유즈 브로우 블리치 (구버전)','8800000000016','브로우');
+  ('엔트로피 겹침 키트','8800000000007','브로우'),('겹침 키트 #A','8800000000008','브로우'),('겹침키트 #A','8800000000009','래쉬'),('원-유즈 브로우 블리치 (구버전)','8800000000016','브로우'),('셀프 밤 (리뉴얼)','8800000000018','브로우');
  insert into public.products values('참 틴트 #492C 앰버참','8800000000017','틴트','ENTROPY CHARM TINT: AMBER CHARM');
  update public.products set name_eng='ENTROPY CHARM TINT: RUBY CHARM' where barcode='8800000000001';
  insert into erp.kr_b2c_sellers values('10072','자사몰','엔트로피','A'),('10096','공동구매','엔트로피','B'),('10184','올리브영(셀아웃)','엔트로피','D'),
@@ -59,7 +59,7 @@ const FIXTURE=`create role anon;create role authenticated;create schema auth;cre
  insert into erp.kr_b2c_ext_lines values('EXT_MUSINSA_MFS','M1','M1','2026-11-12','ETP1','해핑 헤어 집게핀',3,false),('EXT_MUSINSA_MFS','M2','M2','2026-11-12','ETP2','브로우 컬러',4,true);
  insert into erp.common_order_channel values(1,'OLIVEYOUNG'),(2,'CAFE24'),(3,'COUPANG'),(4,'AMAZON'),(5,'TIKTOK'),(6,'DAISO'),(7,'SHOPIFY');
  insert into erp.sales_channel_product_daily values(1,'2026-10-20','참 틴트','C5 엠버참',11),(2,'2026-10-20','참 틴트','루비참',99),
-  (6,'2026-10-21','셀프 키트','탈색',7),(6,'2026-10-21','셀프 키트','염색',5),(6,'2026-10-21','셀프키트 / 탈색','x',1),(6,'2026-10-21','겹침 키트','A',2),
+  (6,'2026-10-21','셀프 키트','탈색',7),(6,'2026-10-21','셀프 키트','염색',5),(6,'2026-10-22','셀프 밤','리뉴얼',3),(6,'2026-10-21','셀프키트 / 탈색','x',1),(6,'2026-10-21','겹침 키트','A',2),
   (1,'2026-10-21','참 틴트','세트',4),(1,'2026-10-21','참 틴트','옵션 모름',1),(1,'2026-10-21','셀프 래쉬펌','',2);
  insert into erp.sales_channel_daily_metric values(3,'2026-08-01',10),(3,'2026-09-01',10);
  insert into erp.sales_channel_order values(5,7,'2026-11-02',false,'posted'),(1,4,'2026-11-02',false,'posted'),(2,5,'2026-11-02',false,'posted'),(3,4,'2026-11-02',true,'posted'),(4,4,'2026-11-02',false,'draft');
@@ -149,6 +149,7 @@ test('product_sales_refresh: 소비자 판매·거래처 발주·무상 출고·
   const fk=rows.find(r=>r.ch==='FASSTO:DAISO'&&r.line==='셀프 키트');assert.deepEqual([fk.color,fk.mapped,fk.q],['탈색',true,10],'파스토 이름 → 제품표 이름');
   const dz=rows.filter(r=>r.ch==='ERP:DAISO'&&r.line==='셀프 키트').map(r=>[r.color,r.mapped,r.q]);
   assert.deepEqual(dz,[['염색',true,5],['탈색',true,7]],'ERP 라인 / 옵션 → 제품표 이름, 색상은 옵션 글자');
+  const bm=rows.find(r=>r.ch==='ERP:DAISO'&&r.line==='셀프 밤');assert.deepEqual([bm.color,bm.mapped,bm.q],['',true,3],'리뉴얼 같은 판 표시는 색상이 아니다');
   assert.equal(rows.find(r=>r.ch==='ERP:DAISO'&&r.q===1).mapped,false,'글자가 완전히 같지 않으면 연결하지 않는다');
   assert.equal(rows.find(r=>r.ch==='ERP:DAISO'&&r.q===2).mapped,false,'같은 이름이 서로 다른 품목을 가리키면 연결하지 않는다');
   // 다시 돌려도 겹치지 않는다

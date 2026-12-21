@@ -268,9 +268,10 @@ begin
    coalesce(pm.line,nm.line,cm.line,g.g) line,
    case when pm.line is not null then pm.color
     when nm.line is not null and nm.color<>'' then nm.color
-    -- 이름으로 연결했는데 제품표 이름에 색상이 없고 그 라인에 색상 목록도 없으면(예: '셀프 키트(탈색)') 원본 글자(ERP 옵션, 파스토 '#' 뒤)를 쓴다
+    -- 이름으로 연결했는데 제품표 이름에 색상이 없고 그 라인에 색상 목록도 없으면(예: '셀프 키트(탈색)') 원본 글자(ERP 옵션, 파스토 '#' 뒤)를 쓴다.
+    -- 단 '리뉴얼'·'구버전'·'1회용'·'옵션 모름' 같은 판 표시는 색상이 아니라 빈칸.
     when nm.line is not null and not exists(select 1 from pc where pc.line=nm.line) then
-     btrim(case when kt.src='erp' then split_part(kt.raw,' / ',2) else erp.product_sales_color(kt.raw) end)
+     regexp_replace(btrim(case when kt.src='erp' then split_part(kt.raw,' / ',2) else erp.product_sales_color(kt.raw) end),'^(리뉴얼|구버전|신버전|1회용|옵션 ?모름)$','')
     when nm.line is null and cm.line is not null then cm.color end fixed,
    coalesce(nullif(pm.cat,''),nullif(nm.cat,''),nullif(cm.cat,''),lc.cat,'') cat,
    (pm.line is not null or nm.line is not null or cm.line is not null) mapped
