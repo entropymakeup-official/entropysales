@@ -41,6 +41,16 @@ insert into erp.product_sales_meta(id) values(1) on conflict do nothing;
 alter table erp.product_sales_daily enable row level security;
 alter table erp.product_sales_meta enable row level security;
 revoke all on erp.product_sales_daily, erp.product_sales_meta from public, anon, authenticated;
+-- 판매처 상품코드 → 제품표 바코드 연결표(미국 판매용). 아마존 셀러 SKU·한진(틱톡) 상품 SKU처럼 바코드가 아닌 코드를 바코드로 바꾼다.
+-- 채우는 곳: 구글 시트 '아마존리스팅 확인시트'의 '아마존 리스팅'(SKU→바코드)·'한진재고리스트'(Product Sku→Unit BarCode) 탭. 묶음(번들) SKU는 넣지 않는다.
+create table if not exists erp.product_sales_code_map (
+ code text primary key,
+ barcode text not null,
+ source text not null default '',
+ note text not null default ''
+);
+alter table erp.product_sales_code_map enable row level security;
+revoke all on erp.product_sales_code_map from public, anon, authenticated;
 
 -- 제품표 이름 → 제품 라인. 앞의 '엔트로피', 색상(' #' 뒤), [포장완료] 같은 표시, 끝 괄호(구버전·리뉴얼 등), 브로우 컬러 색 이름을 뗀다.
 create or replace function erp.product_sales_line(p text) returns text
@@ -204,12 +214,15 @@ begin
   where c.channel_code='COUPANG' and m.metric_on between greatest(p_from,date '2025-04-01') and least(p_to,date '2026-08-31')
   group by m.metric_on
   union all
-  -- 해외 B2C(미국): 아마존 SKU 앞 'FBA'·'_'·'-'를 떼면 바코드인 경우가 있다.
+  -- 해외 B2C(미국): 연결표(erp.product_sales_code_map)에 있는 SKU는 그 바코드로 바꾼다(SKU 그대로, 없으면 앞 'FBA'·'_'·'-'를 뗀 SKU로 찾음).
+  -- 연결표에 없으면 앞 'FBA'·'_'·'-'를 뗀 SKU를 그대로 쓴다(바코드인 경우가 있다).
   select o.sales_on,'us',c.channel_code,
    case c.channel_code when 'AMAZON' then 'Amazon(미국)' when 'TIKTOK' then 'TikTok Shop(미국)' else 'Shopify(미국)' end,
-   '해외 B2C','consumer','',regexp_replace(coalesce(l.external_sku,''),'^(FBA|[-_]+)',''),coalesce(l.product_name_snapshot,''),l.quantity
+   '해외 B2C','consumer','',coalesce(sm1.barcode,sm2.barcode,regexp_replace(coalesce(l.external_sku,''),'^(FBA|[-_]+)','')),coalesce(l.product_name_snapshot,''),l.quantity
   from erp.sales_channel_order o join erp.common_order_channel c on c.order_channel_id=o.order_channel_id
   join erp.sales_channel_order_line l on l.channel_order_id=o.channel_order_id
+  left join erp.product_sales_code_map sm1 on sm1.code=btrim(l.external_sku)
+  left join erp.product_sales_code_map sm2 on sm1.code is null and sm2.code=regexp_replace(btrim(coalesce(l.external_sku,'')),'^(FBA|[-_]+)','')
   where c.channel_code in ('AMAZON','TIKTOK','SHOPIFY') and o.record_state_code='posted' and not o.is_canceled and not l.is_canceled
    and o.sales_on between p_from and p_to
   union all
