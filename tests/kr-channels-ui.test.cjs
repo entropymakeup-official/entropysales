@@ -43,8 +43,8 @@ test('새 국내 거래처와 채널을 변경 요청 한 건으로 올린다',a
 
 test('사업자번호가 같은 거래처가 있으면 새로 만들지 않는다',async()=>{
   const h=setup();
-  h.ctx._customers=[{id:'old',name:'기존 법인',biz:'111-22-33333'}];
-  h.element('c-name').value='같은 법인';h.element('c-biz').value='1112233333';
+  h.ctx._customers=[{id:'old',name:'기존 법인',biz:'100-00-00003'}];
+  h.element('c-name').value='같은 법인';h.element('c-biz').value='1000000003';
   await h.ctx.saveCust();
   assert.equal(h.calls.length,0);
   assert.ok(h.notices.some(n=>/기존 법인/.test(n)));
