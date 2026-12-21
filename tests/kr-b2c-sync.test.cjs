@@ -53,12 +53,15 @@ test('naverSettleRows: 키 = 상품주문번호|상품주문구분|정산구분|
 test('cafe24Rows: 품목마다 한 행, 결제수단 배열은 쉼표로',()=>{
  const o={order_id:'X',order_date:'2026-11-02T10:00:00+09:00',payment_date:'2026-11-02T10:01:00+09:00',paid:'T',canceled:'F',payment_method:['card','point'],market_id:'self',order_place_name:'PC쇼핑몰',
   billing_name:'가짜',buyer_email:'a@b.c',
-  items:[{order_item_code:'X-01',order_status:'N40',claim_code:null,product_no:1,product_code:'P0',variant_code:'P0V',quantity:2,product_price:'21000.00',option_price:'0.00',
+  items:[{order_item_code:'X-01',product_name:'[히든링크] 가상 공구 세트',order_status:'N40',claim_code:null,product_no:1,product_code:'P0',variant_code:'P0V',quantity:2,product_price:'21000.00',option_price:'0.00',
    additional_discount_price:'0.00',coupon_discount_price:'1000.00',app_item_discount_amount:'0.00',payment_amount:'41000.00',shipped_date:'2026-11-03T12:00:00+09:00',delivered_date:'',
    purchaseconfirmation_date:null,cancel_date:null,refund_date:null,return_confirmed_date:null,tracking_no:'1'}]};
  const [r]=C.cafe24Rows([o]);
  assert.equal(r.row_key,'X-01');assert.deepEqual(Object.keys(r.data).sort(),[...C.FIELDS.CAFE24_ITEM].sort());
  assert.deepEqual([r.data.paid,r.data.canceled,r.data.payment_method,r.data.product_price,r.data.coupon_discount_price,r.data.delivered_date],[true,false,'card,point',21000,1000,null]);
+ assert.equal(r.data.product_name,'[히든링크] 가상 공구 세트');
+ assert.equal(C.cafe24Rows([{...o,items:[{...o.items[0],product_name:'가'.repeat(400)}]}])[0].data.product_name.length,300);
+ assert.equal(C.cafe24Rows([{...o,items:[{...o.items[0],product_name:'  '}]}])[0].data.product_name,null);
  assert.doesNotMatch(JSON.stringify(r),/가짜|a@b\.c/);
 });
 

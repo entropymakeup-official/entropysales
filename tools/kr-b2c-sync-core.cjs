@@ -13,7 +13,7 @@ const FIELDS={
   'pay_settle_amount','commission_amount','benefit_settle_amount','settle_amount'],
  CAFE24_ITEM:['order_item_code','order_id','order_status','claim_code','product_no','product_code','variant_code','payment_method','market_id','order_place_name',
   'order_date','payment_date','shipped_date','delivered_date','purchase_confirmation_date','cancel_date','refund_date','return_confirmed_date',
-  'paid','canceled','quantity','product_price','option_price','additional_discount_price','coupon_discount_price','app_item_discount_amount','payment_amount'],
+  'paid','canceled','quantity','product_price','option_price','additional_discount_price','coupon_discount_price','app_item_discount_amount','payment_amount','product_name'],
  CAFE24_ORDER:['order_id','market_id','order_date','payment_date','cancel_date','paid','canceled',
   'order_price_amount','shipping_fee','shipping_fee_discount_amount','coupon_shipping_fee_amount','points_spent_amount','credits_spent_amount','naver_point',
   'coupon_discount_price','membership_discount_amount','set_product_discount_amount','app_discount_amount','market_other_discount_amount','payment_amount'],
@@ -90,7 +90,9 @@ function cafe24Rows(orders){
    purchase_confirmation_date:kstTs(it.purchaseconfirmation_date),cancel_date:kstTs(it.cancel_date),refund_date:kstTs(it.refund_date),return_confirmed_date:kstTs(it.return_confirmed_date),
    paid:bool(o.paid),canceled:bool(o.canceled),quantity:int(it.quantity),product_price:int(it.product_price),option_price:int(it.option_price),
    additional_discount_price:int(it.additional_discount_price),coupon_discount_price:int(it.coupon_discount_price),app_item_discount_amount:int(it.app_item_discount_amount),
-   payment_amount:int(it.payment_amount)}});
+   payment_amount:int(it.payment_amount),
+   // 상품명은 공구 상품을 고를 때 쓴다(2026-12-21, docs/superpowers/specs/2026-12-21-kr-groupbuys-design.md). DB 텍스트 칸은 300자까지.
+   product_name:s(it.product_name)?.slice(0,300)??null}});
  }
  return out;
 }
