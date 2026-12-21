@@ -47,31 +47,55 @@ create or replace function erp.product_sales_line(p text) returns text
 language sql immutable set search_path='' as $$
  select nullif(btrim(regexp_replace(replace(regexp_replace(regexp_replace(regexp_replace(
   split_part(replace(regexp_replace(coalesce(p,''),'^\s*(엔트로피|ENTROPY)\s+','','i'),'(영어ver)',''),' #',1),
-  '\s*\[[^]]*\]','','g'),'\s*\([^)]*\)\s*$',''),'\s+(애쉬|베이지) 브라운$',''),'원유즈','원-유즈'),'\s+',' ','g')),'')
+  '\s*\[[^]]*\]','','g'),'\s*\([^)]*\)\s*$',''),'\s+(애쉬|베이지) ?브라운$',''),'원유즈','원-유즈'),'\s+',' ','g')),'')
 $$;
 -- 제품표 이름 → 색상·옵션(' #' 뒤 또는 브로우 컬러 색 이름). 구버전·리뉴얼·판 표시는 떼서 같은 색으로 묶는다.
+-- 브로우 컬러 색 이름은 붙여 써도('애쉬브라운') 띄어 쓴 이름('애쉬 브라운')으로 맞춘다.
 create or replace function erp.product_sales_color(p text) returns text
 language sql immutable set search_path='' as $$
  select btrim(regexp_replace(regexp_replace(
   case when coalesce(p,'') ~ ' #' then substring(replace(p,'(영어ver)','') from ' #(.*)$')
-       when coalesce(p,'') ~ '(애쉬|베이지) 브라운' then substring(p from '((애쉬|베이지) 브라운)')
+       when coalesce(p,'') ~ '(애쉬|베이지) ?브라운' then substring(p from '(애쉬|베이지) ?브라운')||' 브라운'
        else '' end,
   '\s*\[[^]]*\]','','g'),'\s*\([^)]*\)\s*$',''))
 $$;
+-- 색상 비교용 글자: 앞의 색상 번호('4099C ', ERP 'C9 ')와 빈칸·기호를 떼고 소문자로. '엠버'·'앰버'는 같게, 파운데이션 '호'는 뗀다.
+create or replace function erp.product_sales_color_key(p text) returns text
+language sql immutable set search_path='' as $$
+ select replace(regexp_replace(lower(regexp_replace(regexp_replace(coalesce(p,''),'^\s*([0-9]{3,4}C|[A-Za-z][0-9]{1,2})\s+',''),'호\s*$','')),'[\s\-_/·:,|()]+','','g'),'엠버','앰버')
+$$;
+-- 제품표 영문명(name_eng)에서 색상 영문 이름을 뗀다. 색상 번호·'#'·':' 뒤가 있으면 그 뒤, 없으면 국문 색상 낱말 수만큼 끝 낱말.
+create or replace function erp.product_sales_color_en(p_eng text, p_color text) returns text
+language sql immutable set search_path='' as $$
+ select case when btrim(coalesce(p_eng,''))='' or btrim(coalesce(p_color,''))='' then ''
+  when p_eng ~ '([0-9]{3,4}C\s+|#|:\s*)' then btrim(regexp_replace(p_eng,'^.*([0-9]{3,4}C\s+|#|:\s*)',''))
+  else (select array_to_string(w[greatest(1,cardinality(w)-n+1):cardinality(w)],' ')
+        from (select regexp_split_to_array(btrim(p_eng),'\s+') w,
+               cardinality(regexp_split_to_array(btrim(regexp_replace(p_color,'^\s*[0-9]{3,4}C\s+','')),'\s+')) n) x) end
+$$;
+-- 세트·묶음 표시(듀오·세트·1+1·2개 이상·N개입·BOGO 등). 색상이 하나로 읽히면 색상이 먼저다.
+create or replace function erp.product_sales_is_set(p text) returns boolean
+language sql immutable set search_path='' as $$
+ select coalesce(p,'') ~* '세트|듀오|\mduo\M|1\+1|\mbogo\M|\mset\M|bundle|([2-9]|[1-9][0-9]+) ?(개입|개|ea|pcs|pack)'
+$$;
 -- 바코드가 없는 자료(채널 상품번호·ERP 글자·해외 SKU)의 상품명 → 제품 라인 추정. 모르면 null.
+-- 덤 표시('(+미니피니셔 토스트)')는 부르는 쪽에서 떼고 넘긴다. '원 유즈'·'블리치 원-유즈'처럼 띄어 쓰거나 순서가 바뀌어도 같게 본다.
 create or replace function erp.product_sales_guess(p text) returns text
 language sql immutable set search_path='' as $$
  select case
   when p ~* '(참 ?틴트|charm ?tint).*(스무디|smoothie)|(스무디|smoothie).*(참 ?틴트|charm ?tint)' then '참 틴트 스무디 에디션'
+  -- 미국 참 틴트 상품명('2-in-1 Charm ... Lip & Cheek Gloss Tint Keychain', 'Glossy Lip Tint - Juicy Glow Line')
+  when p ~* '(gloss|lip) tint' and p !~* 'lip ?serum' then '참 틴트'
   when p ~* '립 ?앤 ?치크|lip ?(&|and) ?cheek' then '슬라이드 업 립 앤 치크 스무디 에디션'
   when p ~* '(튤 ?글로스|tulle ?gloss).*(샴페인|champagne)|(샴페인|champagne).*(글로스|gloss)' then '튤 글로스 샴페인 컬렉션'
-  when p ~* '(원-?유즈|one-?use).*(블리치|bleach)' then '원-유즈 브로우 블리치'
-  when p ~* '원-?유즈|one-?use' then '원-유즈 브로우 컬러'
+  when p ~* '(원[- ]?유즈|one-?use).*(블리치|bleach)|(블리치|bleach).*(원[- ]?유즈|one-?use)' then '원-유즈 브로우 블리치'
+  when p ~* '원[- ]?유즈|one-?use' then '원-유즈 브로우 컬러'
   when p ~* '블리치|bleach' then '브로우 블리치'
   when p ~* '브로우 ?컬러|brow ?colou?r|brow ?tint' then '브로우 컬러'
   when p ~* '미니 ?틴트|mini ?tint' then '미니틴트'
   when p ~* '참 ?틴트|charm ?tint' then '참 틴트'
   when p ~* '도우 ?치크|dough ?cheek|slide ?up' then '슬라이드 업 도우 치크'
+  when p ~* '바디 ?캡|body ?cap|tulle ?gloss ?acc' then '튤 글로스 GWP 바디캡'
   when p ~* '튤 ?글로스|tulle ?gloss' then '튤 글로스'
   when p ~* '스컬프|sculpt' then '터프 브로우 스컬프쳐'
   when p ~* '피니셔|finisher' then '터프 브로우 피니셔'
@@ -86,7 +110,8 @@ language sql immutable set search_path='' as $$
   when p ~* '판테놀|panthenol' then '모란디파크 판테놀 울트라 라이트 선스크린'
  end
 $$;
-revoke all on function erp.product_sales_line(text), erp.product_sales_color(text), erp.product_sales_guess(text) from public, anon, authenticated;
+revoke all on function erp.product_sales_line(text), erp.product_sales_color(text), erp.product_sales_guess(text),
+ erp.product_sales_color_key(text), erp.product_sales_color_en(text,text), erp.product_sales_is_set(text) from public, anon, authenticated;
 -- 이름 맞춤 열쇠: 바코드가 제품표와 다를 때(다이소 전용명·파스토 자체 바코드·ERP '라인 / 옵션' 글자) 제품표 이름과 글자로 맞춘다.
 -- 앞의 '엔트로피', '다이소', [포장완료] 같은 표시, 띄어쓰기·#·괄호·/·-·.·_ 를 떼고 소문자로 비교한다(완전히 같을 때만 연결).
 create or replace function erp.product_sales_namekey(p text) returns text
@@ -134,8 +159,8 @@ begin
     else '' end note
   from erp.kr_b2c_sellers s
  ), ez as (
-  -- 이지어드민 상품행(취소 제외). 바코드 뒤 버전 표시('-v5')는 뗀다.
-  select l.ordered_on d,l.seller_code,regexp_replace(coalesce(l.barcode,''),'-v[0-9]+$','') code,coalesce(l.product_name,'') raw,l.is_gift gift,l.product_qty::numeric q
+  -- 이지어드민 상품행(취소 제외). 바코드 뒤 버전 표시('-v5', '_V')는 뗀다.
+  select l.ordered_on d,l.seller_code,regexp_replace(coalesce(l.barcode,''),'(-v[0-9]+|_v)$','','i') code,coalesce(l.product_name,'') raw,l.is_gift gift,l.product_qty::numeric q
   from erp.kr_b2c_order_lines l where l.ordered_on between p_from and p_to and l.cs_text not like '%취소%'
  ), f as (
   select e.d,'ez' src,
@@ -179,10 +204,10 @@ begin
   where c.channel_code='COUPANG' and m.metric_on between greatest(p_from,date '2025-04-01') and least(p_to,date '2026-08-31')
   group by m.metric_on
   union all
-  -- 해외 B2C(미국): 아마존 SKU 앞 'FBA'를 떼면 바코드인 경우가 있다.
+  -- 해외 B2C(미국): 아마존 SKU 앞 'FBA'·'_'·'-'를 떼면 바코드인 경우가 있다.
   select o.sales_on,'us',c.channel_code,
    case c.channel_code when 'AMAZON' then 'Amazon(미국)' when 'TIKTOK' then 'TikTok Shop(미국)' else 'Shopify(미국)' end,
-   '해외 B2C','consumer','',regexp_replace(coalesce(l.external_sku,''),'^FBA',''),coalesce(l.product_name_snapshot,''),l.quantity
+   '해외 B2C','consumer','',regexp_replace(coalesce(l.external_sku,''),'^(FBA|[-_]+)',''),coalesce(l.product_name_snapshot,''),l.quantity
   from erp.sales_channel_order o join erp.common_order_channel c on c.order_channel_id=o.order_channel_id
   join erp.sales_channel_order_line l on l.channel_order_id=o.channel_order_id
   where c.channel_code in ('AMAZON','TIKTOK','SHOPIFY') and o.record_state_code='posted' and not o.is_canceled and not l.is_canceled
@@ -213,8 +238,8 @@ begin
   from erp.kr_b2c_fassto_outbounds o join erp.kr_b2c_fassto_outbound_items it on it.account_code=o.account_code and it.slip_no=o.slip_no
   where o.shop_name like '다이소%' and o.work_status='DONE' and o.out_date between p_from and p_to
  ), p as (
-  select b.code,b.name,b.cat,erp.product_sales_line(b.name) line,erp.product_sales_color(b.name) color
-  from (select btrim(barcode) code,max(name) name,max(coalesce(cat,'')) cat from public.products where coalesce(btrim(barcode),'')<>'' group by btrim(barcode)) b
+  select b.code,b.name,b.cat,erp.product_sales_line(b.name) line,erp.product_sales_color(b.name) color,b.eng
+  from (select btrim(barcode) code,max(name) name,max(coalesce(cat,'')) cat,max(coalesce(name_eng,'')) eng from public.products where coalesce(btrim(barcode),'')<>'' group by btrim(barcode)) b
  ), pn as (
   -- 제품표 이름 열쇠 → 품목. 같은 열쇠가 서로 다른 라인·색상을 가리키면 연결하지 않는다.
   select k,min(line) line,min(color) color,max(cat) cat from (
@@ -223,28 +248,71 @@ begin
   where k is not null and line is not null group by k having count(distinct (line,color))=1
  ), linecat as (
   select line,mode() within group (order by cat) cat from p where cat<>'' and line is not null group by line
+ ), pc as (
+  -- 라인별 색상 찾기 글자: 제품표 국문 색상과 영문명 색상. 너무 짧은 글자(영문 3자 미만, 국문 2자 미만)는 쓰지 않는다.
+  select distinct line,color,k from (
+   select line,color,erp.product_sales_color_key(color) k from p where color<>'' and line is not null
+   union all
+   select line,color,erp.product_sales_color_key(erp.product_sales_color_en(eng,color)) from p where color<>'' and line is not null
+  ) x where length(k)>=case when k ~ '^[a-z0-9.]+$' then 3 else 2 end
  ), k as (
   select distinct src,code,raw from f where src not in ('rg','consign')
- ), km as (
+ ), kt as (
+  -- gt: 라인 추정에 쓰는 글자, ct: 색상을 찾는 글자(ERP는 옵션, 나머지는 상품명 + 상품코드). 덤 표시('(+…)')는 뗀다.
   select k.src,k.code,k.raw,
+   regexp_replace(case when k.src='erp' then split_part(k.raw,' / ',1)||' '||k.raw else k.raw end,'\(\+.*$','') gt,
+   regexp_replace(case when k.src='erp' then coalesce(substring(k.raw from ' / (.*)$'),'') else k.raw||' '||regexp_replace(k.code,'[-_:]+',' ','g') end,'\(\+.*$','') ct
+  from k
+ ), km0 as (
+  select kt.src,kt.code,kt.raw,kt.ct,
    coalesce(pm.line,nm.line,cm.line,g.g) line,
-   coalesce(pm.color,nullif(nm.color,''),cm.color,case when k.src='erp' then btrim(split_part(k.raw,' / ',2)) else erp.product_sales_color(k.raw) end,'') color,
+   case when pm.line is not null then pm.color
+    when nm.line is not null and nm.color<>'' then nm.color
+    -- 이름으로 연결했는데 제품표 이름에 색상이 없고 그 라인에 색상 목록도 없으면(예: '셀프 키트(탈색)') 원본 글자(ERP 옵션, 파스토 '#' 뒤)를 쓴다.
+    -- 단 '리뉴얼'·'구버전'·'1회용'·'옵션 모름' 같은 판 표시는 색상이 아니라 빈칸.
+    when nm.line is not null and not exists(select 1 from pc where pc.line=nm.line) then
+     regexp_replace(btrim(case when kt.src='erp' then split_part(kt.raw,' / ',2) else erp.product_sales_color(kt.raw) end),'^(리뉴얼|구버전|신버전|1회용|옵션 ?모름)$','')
+    when nm.line is null and cm.line is not null then cm.color end fixed,
    coalesce(nullif(pm.cat,''),nullif(nm.cat,''),nullif(cm.cat,''),lc.cat,'') cat,
    (pm.line is not null or nm.line is not null or cm.line is not null) mapped
-  from k
+  from kt
   -- 1) 바코드가 제품표와 같으면 그 품목
-  left join p pm on k.src in ('ez','inv','us','fassto') and pm.code=k.code
+  left join p pm on kt.src in ('ez','inv','us','fassto') and pm.code=kt.code
   -- 2) 바코드가 안 맞으면 상품명이 제품표 이름과 글자로 같은 품목(다이소 전용명·파스토 자체 바코드·ERP 셀아웃 '라인 / 옵션').
-  --    제품표 이름에 색상이 없으면(예: '(탈색)' 괄호 표기) 색상은 원본 글자(ERP 옵션, 파스토 '#' 뒤)를 쓴다.
-  left join pn nm on pm.line is null and nm.k=erp.product_sales_namekey(k.raw)
+  --    제품표 이름에 색상이 없으면(예: '(탈색)' 괄호 표기) 색상은 원본 글자 또는 아래 4)의 색상 찾기로 정한다.
+  left join pn nm on pm.line is null and nm.k=erp.product_sales_namekey(kt.raw)
   -- 3) 상품명으로 라인을 추정하고, 상품명의 색상 번호('#2340C')가 그 라인 제품과 같으면 그 품목
-  cross join lateral (select erp.product_sales_guess(case when k.src='erp' then split_part(k.raw,' / ',1)||' '||k.raw else k.raw end) g) g
+  cross join lateral (select erp.product_sales_guess(kt.gt) g) g
   left join lateral (
    select p2.line,p2.color,p2.cat from p p2
-   where pm.line is null and nm.line is null and g.g is not null and p2.line=g.g and substring(k.raw from '([0-9]{3,4}C)\M') is not null
-    and p2.name ~ ('#'||substring(k.raw from '([0-9]{3,4}C)\M')||'\M')
+   where pm.line is null and nm.line is null and g.g is not null and p2.line=g.g and substring(kt.raw from '([0-9]{3,4}C)\M') is not null
+    and p2.name ~ ('#'||substring(kt.raw from '([0-9]{3,4}C)\M')||'\M')
    order by p2.name limit 1) cm on true
   left join linecat lc on lc.line=coalesce(pm.line,nm.line,cm.line,g.g)
+ ), km1 as (
+  -- 4) 색상: 연결된 제품 색상 → 상품명(ERP는 옵션)에서 그 라인 색상 이름 찾기(국문·영문, 한 가지일 때만)
+  --    → 여러 색이거나 세트 표시면 '세트·묶음' → 색상 있는 라인인데 못 읽으면 '확인 필요 · 원래 이름'
+  select m.src,m.code,m.raw,m.line,m.cat,m.mapped,
+   case when m.fixed is not null then m.fixed
+    when dm.n=1 then dm.c
+    when dm.n>1 or erp.product_sales_is_set(m.ct) then '세트·묶음'
+    when exists(select 1 from pc where pc.line=m.line) then '확인 필요 · '||left(coalesce(nullif(btrim(case when m.src='erp' then m.ct end),''),nullif(btrim(regexp_replace(m.raw,'^\s*(엔트로피|ENTROPY)\s+','','i')),''),'이름 없음'),40)
+    else '' end color
+  from km0 m
+  left join lateral (
+   select count(distinct x.color) n,min(x.color) c from pc x
+   where m.fixed is null and x.line=m.line and strpos(erp.product_sales_color_key(m.ct),x.k)>0
+    -- 더 긴 색상 이름에 들어 있는 짧은 이름은 빼고 센다
+    and not exists(select 1 from pc y where y.line=x.line and y.color<>x.color and length(y.k)>length(x.k) and strpos(y.k,x.k)>0
+     and strpos(erp.product_sales_color_key(m.ct),y.k)>0)) dm on true
+ ), km as (
+  -- 5) 같은 상품코드의 다른 상품명에서 색상이 한 가지로 읽혔으면 그 색상(상품명이 잘린 미국 판매 등)
+  select a.src,a.code,a.raw,a.line,a.cat,a.mapped,
+   case when a.color like '확인 필요 · %' and a.code<>'' and a.src<>'erp' then coalesce((
+     select min(b.color) from km1 b where b.src=a.src and b.code=a.code and b.line=a.line and b.color<>'' and b.color<>'세트·묶음' and b.color not like '확인 필요 · %'
+     having count(distinct b.color)=1),a.color)
+    else a.color end color
+  from km1 a
  )
  insert into erp.product_sales_daily(d,src,ch,ch_name,grp,kind,note,code,raw,line,color,cat,brand,mapped,qty)
  select f.d,f.src,f.ch,max(f.ch_name),max(f.grp),f.kind,max(f.note),f.code,f.raw,
