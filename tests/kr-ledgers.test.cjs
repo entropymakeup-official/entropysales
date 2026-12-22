@@ -76,3 +76,8 @@ test('메뉴·스크립트·검사 명령·라벨 연결',()=>{
   assert.match(fs.readFileSync(path.join(root,'package.json'),'utf8'),/node --check kr-ledgers-model\.js && node --check kr-ledgers\.js/);
   assert.match(fs.readFileSync(path.join(root,'admin-approvals.js'),'utf8'),/kr_ledgers:'국내 월 장부'/);
 });
+
+test('기준표는 id 없이 정렬해 읽는다',()=>{
+  const src=fs.readFileSync(path.join(__dirname,'..','kr-ledgers.js'),'utf8');
+  assert.match(src,/readAll\('kr_line_types',null,\['settle_model','line_code'\]\)/);
+});

@@ -14,18 +14,20 @@
       types:[],ledgers:[],lines:[],invoices:[],files:[],logs:[],editing:null,generation:0};
     const channels=()=>((getData()||{}).channels||[]).slice().sort((a,b)=>(a.sort_order||0)-(b.sort_order||0));
 
-    async function readAll(table,filter){
+    // 기준표는 id 칸이 없어 (거래 방식, 항목 코드)로 정렬한다.
+    async function readAll(table,filter,order=['id']){
       const rows=[];
       for(let from=0;;from+=1000){
         let q=sb.from(table).select('*');if(filter)q=filter(q);
-        const {data,error}=await q.order('id').range(from,from+999);
+        for(const k of order)q=q.order(k);
+        const {data,error}=await q.range(from,from+999);
         if(error)throw error;rows.push(...data);if(data.length<1000)return rows;
       }
     }
     async function load(){
       const ticket=++state.generation;state.loading=true;state.error='';paint();
       try{
-        const [types,ledgers,admin]=await Promise.all([readAll('kr_line_types'),readAll('kr_ledgers',q=>q.eq('month',state.month)),sb.rpc('kr_ledger_is_admin')]);
+        const [types,ledgers,admin]=await Promise.all([readAll('kr_line_types',null,['settle_model','line_code']),readAll('kr_ledgers',q=>q.eq('month',state.month)),sb.rpc('kr_ledger_is_admin')]);
         const ids=ledgers.map(g=>g.id);
         const by=table=>ids.length?readAll(table,q=>q.in('ledger_id',ids)):Promise.resolve([]);
         const [lines,invoices,files,logs]=await Promise.all([by('kr_ledger_lines'),by('kr_ledger_invoices'),by('kr_ledger_files'),by('kr_ledger_logs')]);
