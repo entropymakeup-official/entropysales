@@ -185,16 +185,21 @@ test('product_sales_refresh: 카페24 보완 행은 옵션 코드로, 없으면 
  try{
   // 가짜 값: 카페24 상품번호 P0000AAA(옵션 2개), P0000BBB(연결표 없음)
   await d.exec(`insert into erp.kr_b2c_ext_lines values('EXT_CAFE_ENTROPY','K1-01','K1','2026-11-13','P0000AAA','',2,false),('EXT_CAFE_ENTROPY','K2-01','K2','2026-11-13','P0000AAA','',3,false),
-    ('EXT_CAFE_ENTROPY','K3-01','K3','2026-11-13','P0000BBB','',4,false),('EXT_CAFE_ENTROPY','K4-01','K4','2026-11-13','P0000AAA','',5,false);
-   insert into erp.kr_b2c_cafe24_order_items values('K1-01','P0000AAA','P0000AAA00BA'),('K2-01','P0000AAA','P0000AAA00BB'),('K3-01','P0000BBB','P0000BBB000A'),('K4-01','P0000ZZZ','P0000ZZZ000A');
-   insert into erp.product_sales_code_map(code,barcode,source) values('P0000AAA00BA','8800000000001','test'),('P0000AAA','8800000000002','test');
+    ('EXT_CAFE_ENTROPY','K3-01','K3','2026-11-13','P0000BBB','',4,false),('EXT_CAFE_ENTROPY','K4-01','K4','2026-11-13','P0000AAA','',5,false),
+    ('EXT_CAFE_ENTROPY','K5-01','K5','2026-11-13','P0000CCC','',6,false),('EXT_CAFE_ENTROPY','K6-01','K6','2026-11-13','P0000DDD','',7,false);
+   insert into erp.kr_b2c_cafe24_order_items values('K1-01','P0000AAA','P0000AAA00BA'),('K2-01','P0000AAA','P0000AAA00BB'),('K3-01','P0000BBB','P0000BBB000A'),('K4-01','P0000ZZZ','P0000ZZZ000A'),
+    ('K5-01','P0000CCC','P0000CCC000A'),('K6-01','P0000DDD','P0000DDD000G');
+   insert into erp.product_sales_code_map(code,barcode,source) values('P0000AAA00BA','8800000000001','test'),('P0000AAA','8800000000002','test'),
+    ('P0000CCC','GIFT:테스트 키링','test'),('P0000DDD000G','SKIP','test');
    select erp.product_sales_refresh(date '2026-11-01',date '2026-11-30');`);
   const rows=(await d.query(`select code,line,color,mapped,sum(qty)::int q from erp.product_sales_daily where ch='EXT_CAFE_ENTROPY' group by 1,2,3,4 order by 1`)).rows;
   assert.deepEqual(rows.map(r=>[r.code,r.line,r.color,r.mapped,r.q]),[
    ['P0000AAA','참 틴트','2341C 오팔참',true,5],
    ['P0000AAA00BA','참 틴트','2340C 루비참',true,2],
    ['P0000AAA00BB','참 틴트','2341C 오팔참',true,3],
-   ['P0000BBB000A','(미연결) 상품명 없음','',false,4]],'옵션 코드 먼저, 없으면 앞 8자리 상품번호, 품목 원자료가 다른 상품이면 상품번호 그대로');
+   ['P0000BBB000A','(미연결) 상품명 없음','',false,4],
+   ['P0000CCC000A','부자재·굿즈','테스트 키링',false,6]],'옵션 코드 먼저, 없으면 앞 8자리 상품번호, 품목 원자료가 다른 상품이면 상품번호 그대로, GIFT:는 사은품(굿즈), SKIP은 세지 않음');
+  assert.equal((await d.query(`select max(cat) c from erp.product_sales_daily where code='P0000CCC000A'`)).rows[0].c,'우리 부자재·굿즈');
  }finally{await d.close();}
 });
 

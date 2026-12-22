@@ -205,12 +205,14 @@ begin
   union all
   -- 판매처 자료 보완(무신사 MFS·카페24·카카오 선물하기 등)
   -- 카페24는 상품명이 없고 한 상품번호에 여러 옵션(색상)이 있어, 카페24 품목 원자료의 옵션 코드(variant_code, 예 P00000FP00CB)를 코드로 쓴다.
+  -- 연결표 바코드가 'SKIP'인 코드('선택 안함' 빈 옵션처럼 실제로 나간 상품이 없는 줄)는 세지 않는다.
   select e.ordered_on,'ext',e.seller_code,x.seller_name,x.grp,x.kind,'보완 행(판매처 자료)',coalesce(nullif(ci.variant_code,''),e.product_code,''),coalesce(e.product_name,''),e.quantity
   from erp.kr_b2c_ext_lines e join sel x on x.seller_code=e.seller_code
   left join erp.kr_b2c_cafe24_order_items ci on e.seller_code='EXT_CAFE_ENTROPY' and ci.order_item_code=e.line_id and ci.product_code=e.product_code
   where e.ordered_on between p_from and p_to and not e.canceled
    and not exists(select 1 from erp.kr_b2c_order_lines o where o.order_detail_number=e.line_id)
    and not (e.seller_code='EXT_CAFE_ENTROPY' and exists(select 1 from erp.kr_b2c_order_lines o where o.order_number=e.order_id))
+   and not exists(select 1 from erp.product_sales_code_map sk where sk.code=coalesce(nullif(ci.variant_code,''),e.product_code) and sk.barcode='SKIP')
   union all
   -- ERP 품목 일별: 매장 4곳은 매장 판매(셀아웃), 온라인은 대조용(제외)
   select d.metric_on,'erp','ERP:'||c.channel_code,
@@ -301,9 +303,10 @@ begin
    regexp_replace(case when k.src='erp' then coalesce(substring(k.raw from ' / (.*)$'),'') else k.raw||' '||regexp_replace(k.code,'[-_:]+',' ','g') end,'\(\+.*$','') ct
   from k
  ), km0 as (
+  -- 국내 판매처 코드도 연결표 바코드가 'GIFT:<이름>'이면 사은품이다(카페24 0원 증정 상품 등).
   select kt.src,kt.code,kt.raw,kt.ct,
-   case when kt.code like 'GIFT:%' then '사은품' else coalesce(pm.line,nm.line,cm.line,g.g) end line,
-   case when kt.code like 'GIFT:%' then nullif(btrim(substring(kt.code from 6)),'')
+   case when coalesce(dmap.barcode,kt.code) like 'GIFT:%' then '사은품' else coalesce(pm.line,nm.line,cm.line,g.g) end line,
+   case when coalesce(dmap.barcode,kt.code) like 'GIFT:%' then nullif(btrim(substring(coalesce(dmap.barcode,kt.code) from 6)),'')
     when pm.line is not null and kt.code like 'SET:%' then '세트·묶음'
     when pm.line is not null then pm.color
     when nm.line is not null and nm.color<>'' then nm.color
@@ -312,8 +315,8 @@ begin
     when nm.line is not null and not exists(select 1 from pc where pc.line=nm.line) then
      regexp_replace(btrim(case when kt.src='erp' then split_part(kt.raw,' / ',2) else erp.product_sales_color(kt.raw) end),'^(리뉴얼|구버전|신버전|1회용|옵션 ?모름)$','')
     when nm.line is null and cm.line is not null then cm.color end fixed,
-   case when kt.code like 'GIFT:%' then 'GWP' else coalesce(nullif(pm.cat,''),nullif(nm.cat,''),nullif(cm.cat,''),lc.cat,'') end cat,
-   kt.code not like 'GIFT:%' and ((pm.line is not null and kt.code not like 'SET:%') or nm.line is not null or cm.line is not null) mapped
+   case when coalesce(dmap.barcode,kt.code) like 'GIFT:%' then 'GWP' else coalesce(nullif(pm.cat,''),nullif(nm.cat,''),nullif(cm.cat,''),lc.cat,'') end cat,
+   coalesce(dmap.barcode,kt.code) not like 'GIFT:%' and ((pm.line is not null and kt.code not like 'SET:%') or nm.line is not null or cm.line is not null) mapped
   from kt
   -- 1) 바코드가 제품표와 같으면 그 품목. 'SET:<바코드>'(연결표의 세트 표시)는 그 바코드의 라인에 '세트·묶음'으로 넣는다(품목 연결은 아님).
   --    국내 판매처 코드(이지어드민·네이버·판매처 자료)는 연결표(erp.product_sales_code_map)에 있으면 그 바코드로 찾는다(국문판·협업 포장 등 제품표에 없는 코드).
