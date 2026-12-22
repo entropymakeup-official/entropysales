@@ -308,6 +308,7 @@ function go(page,region){
   if(page!=='kr-b2c')globalThis.krB2c?.hide();
   if(page!=='kr-b2c-close')globalThis.krB2cClose?.hide();
   if(page!=='kr-groupbuys')globalThis.krGroupbuys?.hide();
+  if(page!=='kr-terms')globalThis.krTerms?.hide();
   if(page!=='product-sales')globalThis.productSales?.hide();
   if(page!=='dutyfree')globalThis.dutyfree?.hide();
   globalThis.invoiceSheetStatus?.show(page);
@@ -331,6 +332,7 @@ function go(page,region){
   if(page==='kr-b2c-close'){document.getElementById('page-title').textContent='국내 B2C · 결산 매출';globalThis.krB2cClose?.show();return;}
   if(page==='kr-groupbuys'){document.getElementById('page-title').textContent='국내 B2C · 공구 관리';globalThis.krGroupbuys?.show();return;}
   if(page==='kr-channels'){document.getElementById('page-title').textContent='국내 영업관리 · 거래처·채널';renderKrChannels();return;}
+  if(page==='kr-terms'){document.getElementById('page-title').textContent='국내 영업관리 · 계약·거래조건';globalThis.krTerms?.show();return;}
   if(page==='product-sales'){document.getElementById('page-title').textContent='상품 판매 · 판매수량';globalThis.productSales?.show();return;}
   if(B2C_PAGES[page]){const b=B2C_PAGES[page];document.getElementById('page-title').textContent='해외 B2C · '+b.title;globalThis.usB2c?.show(b.channel);return;}
   ({overview:renderSalesOverview,dash:renderDash,upload:renderUpload,invoices:renderInvoices,raw:renderRaw,monthly:renderMonthly,forecast:renderForecast,tax:renderTax,consign:renderConsignPage,customers:renderCustomers,contracts:renderContracts,docs:renderDocs,products:renderProducts,calendar:renderCalendar,custanalysis:renderCustAnalysis,productanalysis:renderProductAnalysis})[page]?.();
@@ -3403,6 +3405,11 @@ globalThis.krChannelsUI=globalThis.KrChannelsPage?.mount({document,
   getData:()=>({customers:_customers,channels:_krChannels,stores:_krStores,links:_krLinks,sellers:_krSellers}),
   onNewCustomer:()=>{openNewCust();document.getElementById('c-country').value='South Korea';document.getElementById('c-tax').value='과세';globalThis.krChannelsUI?.setVisible(true);},
   onEditCustomer:id=>editCust(id)});
+// 국내 영업관리 > 계약·거래조건 (kr-terms.js)
+globalThis.krTerms=globalThis.KrTermsPage?.mount({document,sb,
+  getData:()=>({customers:_customers,channels:_krChannels,stores:_krStores}),
+  submit:async changes=>queueChanges(Promise.all(changes.map(change=>rowChange(...change)))),
+  openContracts:()=>go('contracts'),onMessage:message=>toast(message)});
 function renderKrChannels(){globalThis.krChannelsUI?.render(document.getElementById('content'),document.getElementById('topbar-actions'));}
 
 // ─── 거래처 기준 소비자가 편집 (계약상 수정 국내 소비자가) ───

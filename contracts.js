@@ -2,13 +2,14 @@
 'use strict';
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uuid=v=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
-const enums={status:['초안','협의중','서명대기','유효','만료','해지'],contract_type:['공급','총판','독점','기타'],auto_renewal:['미확정','있음','없음'],exclusive:['미확정','있음','없음'],foc_status:['미확정','있음','없음'],payment_type:['미확정','전액 선입금','분할','후불','기타']};
+const enums={status:['초안','협의중','서명대기','유효','만료','해지'],contract_type:['공급','총판','독점','기타','입점·위탁판매','특약매입','판매분매입','운영대행'],term_type:['기간 정함','기간 없음'],contract_form:['','서면','전자계약','약관동의','발주서'],original_status:['','원본 보유','사본만','미확보'],auto_renewal:['미확정','있음','없음'],exclusive:['미확정','있음','없음'],foc_status:['미확정','있음','없음'],payment_type:['미확정','전액 선입금','분할','후불','기타']};
 const clauseTopics=['kol_support','vmd_support','logistics','certification','document_handover','sns_handover','returns','defect_liability','unclear_cause'];
 const clauseStates=['미확인','명시','일부명시','미기재','해당없음'];
 for(const topic of clauseTopics)enums[topic+'_status']=clauseStates;
 const groups=[
  ['기본정보',[['customer_id','거래처','customer'],['name','계약명'],['contract_type','계약유형','select'],['status','계약 상태','select'],['manager','내부 담당자'],['counterparty_contact','거래처 담당자']]],
  ['계약기간 · 갱신',[['start_date','시작일','date'],['end_date','종료일','date'],['auto_renewal','자동갱신','select'],['notice_date','갱신거절 통보기한','date'],['renewal_terms','갱신 조건','textarea'],['previous_contract_id','이전 계약 (갱신·변경 이력)','previous']]],
+ ['국내 계약 형태',[['term_type','기간 구분','select'],['contract_form','계약 형태','select'],['terms_agreed_on','약관 동의일 / 개정 약관 시행일','date'],['original_status','원본 보유','select'],['original_location','원본 위치 (플렉스·나이스다큐·드라이브 등)']]],
  ['계약조건 · 판매 범위',[['territory','대상 국가'],['channels','허용 판매채널'],['exclusive','독점 여부','select'],['price_terms','공급가격 기준','textarea'],['minimum_order','최소발주금액·수량'],['annual_commitment','연간 최소구매액·달성기한','textarea'],['exclusivity_terms','독점 유지 조건','textarea']]],
  ['수금조건',[['payment_type','수금 방식','select'],['currency','결제통화 (예: USD)'],['payment_method','결제수단 (예: T/T, L/C)'],['deposit_pct','선금 비율 (%)','number'],['balance_pct','잔금 비율 (%)','number'],['deposit_due','선금 지급 기준·기한'],['balance_due','잔금 / 후불 지급 기준·기한'],['bank_fee','송금수수료 부담'],['payment_terms','수금 특약','textarea']]],
  ['FOC 조건',[['foc_status','FOC 유무','select'],['foc_terms','제공 비율·수량 / 산정 기준 / 적용 시점','textarea'],['foc_products','대상 제품'],['foc_limit','제공 한도']]],
@@ -22,6 +23,8 @@ const groups=[
  ['계약서 · 특약',[['document_id','계약서 서명본','document'],['amendment_document_id','부속합의서 / 변경계약서','document'],['special_terms','반품·불량 대응 등 주요 특약','textarea']]]
 ];
 const fields=groups.flatMap(g=>g[1]);
+const DOMESTIC=new Set(['southkorea','korea','kr','kor','republicofkorea','대한민국','한국']);
+function isDomestic(country){return DOMESTIC.has(String(country??'').trim().toLowerCase().replace(/[\s.\-_]/g,''));}
 function validDate(v){if(!/^\d{4}-\d{2}-\d{2}$/.test(v))return false;const d=new Date(v+'T00:00:00Z');return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===v&&v>='1900-01-01'&&v<='9999-12-31';}
 function normalize(raw){
  const out={};
@@ -35,7 +38,8 @@ function normalize(raw){
   else{if(v.length>4000)throw Error(label+'은 4,000자 이하로 입력하세요.');out[key]=v;}
  }
  if(!out.customer_id||!out.name)throw Error('거래처와 계약명을 입력하세요.');
- if(out.status==='유효'&&(!out.start_date||!out.end_date))throw Error('유효 계약은 시작일과 종료일이 필요합니다.');
+ if(out.status==='유효'&&(!out.start_date||(out.term_type!=='기간 없음'&&!out.end_date)))throw Error(out.term_type==='기간 없음'?'유효 계약은 시작일이 필요합니다.':'유효 계약은 시작일과 종료일이 필요합니다. 기간을 정하지 않은 계약이면 기간 구분을 \'기간 없음\'으로 고르세요.');
+ if(out.original_location.length>500)throw Error('원본 위치는 500자 이하로 입력하세요.');
  if(out.start_date&&out.end_date&&out.end_date<out.start_date)throw Error('종료일은 시작일 이후여야 합니다.');
  if(out.notice_date&&out.end_date&&out.notice_date>out.end_date)throw Error('갱신거절 통보기한은 종료일 이내로 입력하세요.');
  if(out.payment_type==='분할'&&(out.deposit_pct===null||out.balance_pct===null||Math.abs(out.deposit_pct+out.balance_pct-100)>0.00001||!out.deposit_due||!out.balance_due))throw Error('분할 수금은 선금·잔금 합계 100%와 각각의 지급 기준·기한이 필요합니다.');
@@ -57,7 +61,8 @@ function alerts(row,today){
 function paymentSummary(row){if(row.payment_type==='분할')return `선금 ${row.deposit_pct??'?'}% (${row.deposit_due||'기한 미정'}) / 잔금 ${row.balance_pct??'?'}% (${row.balance_due||'기한 미정'})`;return [row.payment_type||'미확정',row.payment_type==='전액 선입금'?row.deposit_due:row.balance_due,row.payment_terms].filter(Boolean).join(' · ');}
 function isBlank(value){return value===null||value===undefined||String(value).trim()==='';}
 function isNotApplicable(row,key){return (row.foc_status==='없음'&&['foc_terms','foc_products','foc_limit'].includes(key))||(row.auto_renewal==='없음'&&['notice_date','renewal_terms'].includes(key))||(row.exclusive==='없음'&&key==='exclusivity_terms');}
-function needsInput(row){return fields.some(([key])=>!['customer_id','name'].includes(key)&&isBlank(row[key])&&!isNotApplicable(row,key));}
+const domesticOnly=['term_type','contract_form','terms_agreed_on','original_status','original_location'];
+function needsInput(row){return fields.some(([key])=>!['customer_id','name',...domesticOnly].includes(key)&&isBlank(row[key])&&!isNotApplicable(row,key));}
 function shiftDate(date,{months=0,days=0}={}){
  if(!validDate(date))return null;
  const source=new Date(date+'T00:00:00Z');let shifted=source;
@@ -116,8 +121,8 @@ function renderDetails(row,rows,documents,today){
  return `<div class="contract-detail-body"><div class="contract-detail-actions"><span>계약 원문과 확인 사항</span><div>${docButtons}${sourceLinks.map((url,i)=>`<a class="btn btn-sm" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Drive 자료 ${i+1} ↗</a>`).join('')}<button class="btn btn-primary btn-sm" data-contract-edit="${esc(row.id)}">계약 수정</button></div></div><p class="contracts-help">조항 확인: 명시는 해당 내용이 원문에 있다는 뜻이며, 일부명시는 범위 확인이 필요합니다. 미기재는 검토한 원문에서 조항을 찾지 못했다는 뜻입니다. 입력 필요: 등록된 값이 없습니다. 원문을 확인한 뒤 계약 수정에서 보완하세요. 원문에 없으면 추정하지 말고 미기재 여부를 확인하세요. 이전 계약·부속합의서는 해당하는 경우에 연결합니다. 서명본 연결 여부는 위 Drive 자료와 별도입니다.</p><p class="contracts-help"><strong>협상 희망 조건:</strong> 원칙적으로 교환·반품 불가. 기존 계약의 합의 내용과 별도이며, 현재 적용 조건은 아래 원문 검토 내용을 따릅니다. 제조하자 등 예외와 책임 범위는 별도 합의·검토가 필요합니다.</p><div class="contract-detail-grid">${sections}</div></div>`;
 }
 function renderList({rows=[],customers=[],documents=[],today,filter={},expanded={}}){
- const names=new Map(customers.map(c=>[c.id,c.name]));
- const visible=rows.filter(r=>(!filter.customer||r.customer_id===filter.customer)&&(!filter.status||effectiveStatus(r,today)===filter.status)&&(!filter.q||[r.name,names.get(r.customer_id),r.manager].join(' ').toLowerCase().includes(filter.q.toLowerCase()))&&(!filter.urgent||alerts(r,today).length));
+ const names=new Map(customers.map(c=>[c.id,c.name]));const countries=new Map(customers.map(c=>[c.id,c.country]));
+ const visible=rows.filter(r=>(!filter.region||(isDomestic(countries.get(r.customer_id))?'국내':'해외')===filter.region)&&(!filter.customer||r.customer_id===filter.customer)&&(!filter.status||effectiveStatus(r,today)===filter.status)&&(!filter.q||[r.name,names.get(r.customer_id),r.manager].join(' ').toLowerCase().includes(filter.q.toLowerCase()))&&(!filter.urgent||alerts(r,today).length));
  const count=rows.filter(r=>alerts(r,today).length).length;
  const byCustomer=new Map();for(const r of visible){if(!byCustomer.has(r.customer_id))byCustomer.set(r.customer_id,[]);byCustomer.get(r.customer_id).push(r);}
  const metrics=[['등록 계약',rows.length+'건'],['등록 거래처',new Set(rows.map(r=>r.customer_id)).size+'곳'],['유효 상태',rows.filter(r=>effectiveStatus(r,today)==='유효').length+'건'],['기한 확인 필요',count+'건']];
@@ -143,11 +148,11 @@ function mount({document,sb,client,getCustomers,getDocuments,openDocument,onMess
  function show(customerId=''){
   active=true;filter={customer:customerId};
   document.getElementById('topbar-actions').innerHTML='<button class="btn" id="contracts-refresh">새로고침</button><button class="btn btn-primary" id="contracts-new">계약서 등록</button>';
-  document.getElementById('content').innerHTML=`<section class="contracts"><div class="fb"><input id="contracts-q" aria-label="계약 검색" placeholder="거래처 / 계약명 / 담당자 검색"><select id="contracts-customer" aria-label="거래처 필터"><option value="">거래처 전체</option>${getCustomers().map(c=>`<option value="${esc(c.id)}"${c.id===customerId?' selected':''}>${esc(c.name)}</option>`).join('')}</select><select id="contracts-status" aria-label="계약 상태 필터"><option value="">계약 상태 전체</option>${enums.status.map(s=>`<option>${s}</option>`).join('')}</select><select id="contracts-renewal-state" aria-label="갱신 준비 상태"><option value="">갱신 준비 전체</option><option value="urgent">확인 필요</option><option value="review">협의 예정</option><option value="ready">준비 완료</option></select><select id="contracts-renewal-sort" aria-label="갱신 준비 정렬"><option value="priority">우선순위</option><option value="customer">거래처명</option></select><label><input type="checkbox" id="contracts-urgent"> 기한 확인 필요</label></div><p id="contracts-error" role="alert" class="contracts-error"></p><div id="contracts-results"></div></section>`;
+  document.getElementById('content').innerHTML=`<section class="contracts"><div class="fb"><input id="contracts-q" aria-label="계약 검색" placeholder="거래처 / 계약명 / 담당자 검색"><select id="contracts-region" aria-label="국내·해외"><option value="">전체</option><option>국내</option><option>해외</option></select><select id="contracts-customer" aria-label="거래처 필터"><option value="">거래처 전체</option>${getCustomers().map(c=>`<option value="${esc(c.id)}"${c.id===customerId?' selected':''}>${esc(c.name)}</option>`).join('')}</select><select id="contracts-status" aria-label="계약 상태 필터"><option value="">계약 상태 전체</option>${enums.status.map(s=>`<option>${s}</option>`).join('')}</select><select id="contracts-renewal-state" aria-label="갱신 준비 상태"><option value="">갱신 준비 전체</option><option value="urgent">확인 필요</option><option value="review">협의 예정</option><option value="ready">준비 완료</option></select><select id="contracts-renewal-sort" aria-label="갱신 준비 정렬"><option value="priority">우선순위</option><option value="customer">거래처명</option></select><label><input type="checkbox" id="contracts-urgent"> 기한 확인 필요</label></div><p id="contracts-error" role="alert" class="contracts-error"></p><div id="contracts-results"></div></section>`;
   document.getElementById('contracts-new').onclick=()=>open();
   document.getElementById('contracts-refresh').onclick=()=>controller.load();
-  const update=()=>{filter={q:document.getElementById('contracts-q').value,customer:document.getElementById('contracts-customer').value,status:document.getElementById('contracts-status').value,renewalState:document.getElementById('contracts-renewal-state').value,renewalSort:document.getElementById('contracts-renewal-sort').value,urgent:document.getElementById('contracts-urgent').checked};paint();};
-  document.getElementById('contracts-q').oninput=update;for(const key of ['customer','status','renewal-state','renewal-sort','urgent'])document.getElementById('contracts-'+key).onchange=update;
+  const update=()=>{filter={region:document.getElementById('contracts-region').value,q:document.getElementById('contracts-q').value,customer:document.getElementById('contracts-customer').value,status:document.getElementById('contracts-status').value,renewalState:document.getElementById('contracts-renewal-state').value,renewalSort:document.getElementById('contracts-renewal-sort').value,urgent:document.getElementById('contracts-urgent').checked};paint();};
+  document.getElementById('contracts-q').oninput=update;for(const key of ['region','customer','status','renewal-state','renewal-sort','urgent'])document.getElementById('contracts-'+key).onchange=update;
   const results=document.getElementById('contracts-results');
   results.addEventListener('toggle',e=>{if(e.target.matches('[data-contract-row]')&&results.contains(e.target))expanded[e.target.dataset.contractRow]=e.target.open;if(e.target.matches('[data-renewal-row]')&&results.contains(e.target))expanded['renewal:'+e.target.dataset.renewalRow]=e.target.open;},true);
   results.onclick=e=>{const button=e.target.closest('[data-contract-edit]');if(button)open(button.dataset.contractEdit);const docButton=e.target.closest('[data-contract-document]');if(docButton){const doc=getDocuments().find(d=>d.id===docButton.dataset.contractDocument);if(doc)openDocument(doc);}};
@@ -162,7 +167,7 @@ function mount({document,sb,client,getCustomers,getDocuments,openDocument,onMess
   const option=(val,text)=>`<option value="${esc(val)}">${esc(text)}</option>`;
   const input=([key,label,type])=>{
    let html;const attr=`id="contract-${key}" name="${key}"`;
-   if(type==='select')html=`<select ${attr}>${enums[key].map(v=>option(v,v)).join('')}</select>`;
+   if(type==='select')html=`<select ${attr}>${enums[key].map(v=>option(v,v||'선택 안 함')).join('')}</select>`;
    else if(['customer','document','previous'].includes(type))html=`<select ${attr}>${option('','선택 안 함')}</select>`;
    else if(type==='textarea')html=`<textarea ${attr} rows="2" maxlength="4000"></textarea>`;
    else html=`<input ${attr} type="${type||'text'}"${type==='number'?' min="0" max="100" step="0.01"':type==='date'?' min="1900-01-01" max="9999-12-31"':' maxlength="4000"'}>`;
@@ -191,5 +196,5 @@ function mount({document,sb,client,getCustomers,getDocuments,openDocument,onMess
  sb.auth?.onAuthStateChange?.((_event,session)=>{const next=session?.user?.id||null;if(next!==actor){actor=next;expanded=Object.create(null);close(true);controller.reset();}});
  return {show,hide(){active=false;close();},open,controller};
 }
-return {normalize,daysUntil,effectiveStatus,alerts,paymentSummary,renewalReadiness,renderList,createController,mount,fields,enums};
+return {isDomestic,normalize,daysUntil,effectiveStatus,alerts,paymentSummary,renewalReadiness,renderList,createController,mount,fields,enums};
 });

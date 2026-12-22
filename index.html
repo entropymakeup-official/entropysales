@@ -114,6 +114,7 @@
     <div class="ni" data-region="kr" onclick="go('kr-groupbuys')" id="nav-kr-groupbuys"><i class="ti ti-users-group"></i>공구 관리</div>
     <div class="ns" data-region="kr">국내 영업관리</div>
     <div class="ni" data-region="kr" onclick="go('kr-channels')" id="nav-kr-channels"><i class="ti ti-building-store"></i>거래처·채널</div>
+    <div class="ni" data-region="kr" onclick="go('kr-terms')" id="nav-kr-terms"><i class="ti ti-file-dollar"></i>계약·거래조건</div>
     <div class="ns" data-region="global">해외 B2B</div>
     <div class="ni" data-region="global" onclick="go('dash','global')" id="nav-dash-global"><i class="ti ti-chart-pie"></i>B2B 대시보드</div>
     <div class="ni" data-region="global" onclick="go('invoices','global')" id="nav-invoices-global"><i class="ti ti-file-invoice"></i>주문·인보이스</div>
@@ -737,6 +738,8 @@
 <script src="kr-groupbuys.js?v=20261221-groupbuys"></script>
 <script src="kr-channels-model.js?v=20261217-kr-channels"></script>
 <script src="kr-channels.js?v=20261217-kr-channels"></script>
+<script src="kr-terms-model.js?v=20261222-kr-terms"></script>
+<script src="kr-terms.js?v=20261222-kr-terms"></script>
 <script src="sales-overview-model.js?v=20261215-b2c-split"></script>
 <script src="sales-overview.js?v=20261215-b2c-split"></script>
 <script src="product-sales-model.js?v=20261216-product-sales"></script>
@@ -745,7 +748,7 @@
 <script src="product-master.js?v=20260929-2"></script>
 <link rel="stylesheet" href="dutyfree.css?v=20261109-dutyfree-1">
 <script src="dutyfree.js?v=20261109-dutyfree-1"></script>
-  <script src="app.js?v=39de956f8ea2"></script>
+  <script src="app.js?v=99c65a753da4"></script>
 <script>globalThis.productMaster=ProductMaster.mount({document,client:sb});</script>
 <script>globalThis.dutyfree=DutyfreeDashboard.mount({document,client:sb});</script>
 <script>globalThis.teamTasks=TeamTasks.mount({document,sb,onMessage:message=>toast(message),collectorUrl:'https://claude.ai/artifact/2gimm24MrCNiNVf8cFXLss',routineUrl:'team-tasks-routine.txt?v=20261020-team-tasks-14'});</script>
