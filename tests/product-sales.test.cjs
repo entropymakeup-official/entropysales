@@ -107,3 +107,29 @@ test('mountTab: 기간·비교 기간으로 RPC를 부르고 다시 계산은 re
  await page.refresh();assert.equal(calls.some(c=>c[0]==='refresh_product_sales'),true);assert.equal(calls.at(-1)[0],'get_product_sales');
  page.hide();assert.equal(el('topbar-actions').innerHTML,'');
 });
+
+test('부자재·굿즈: 기본은 합계·순위에서 빼고 따로 표, 함께 세기를 고르면 넣는다',()=>{
+ // 자사몰 130개 중 굿즈 12개(키링 7 + 협업 상품 5), 무상 출고 6개 중 시딩박스 2개(가짜 숫자)
+ const G={...DATA,
+  channels:DATA.channels.map(c=>c.ch==='10072'?{...c,goods:12}:c.ch==='10094'?{...c,goods:2}:c),
+  items:[...DATA.items,['consumer','10072','부자재·굿즈','키링','우리 부자재·굿즈','엔트로피',7,false],['consumer','10072','부자재·굿즈','타사 퍼프','협업·타사(추정)','엔트로피',5,false],
+   ['free','10094','부자재·굿즈','시딩박스','포장·상자','엔트로피',2,false]],
+  cmp:[...DATA.cmp,['consumer','10072','부자재·굿즈','키링',4]],
+  monthly:DATA.monthly.map(m=>m[1]==='10072'?[...m,12]:m)};
+ const P=M.prepare(G);
+ const s=M.summary(P,F);
+ assert.deepEqual(s.cards.map(c=>c.qty),[173,500,4],'카드에서 굿즈를 뺀다');
+ assert.equal(s.cards[0].cmpQty,75,'비교 기간도 굿즈를 뺀다');
+ assert.ok(!s.top.some(t=>t.line===M.GOODS),'순위에 굿즈 없음');
+ assert.deepEqual(s.monthly.find(r=>r.grp==='국내 온라인').vals,[118],'월별도 굿즈를 뺀다');
+ assert.deepEqual(s.goods.list.map(o=>[o.grp,o.name,o.consumer,o.free,o.total]),[['우리 부자재·굿즈','키링',7,0,7],['포장·상자','시딩박스',0,2,2],['협업·타사(추정)','타사 퍼프',5,0,5]]);
+ assert.equal(s.goods.total,14);
+ assert.ok(!M.best(P,F).cards.find(c=>c.ch==='10072').top.some(t=>t.key===M.GOODS));
+ assert.equal(M.best(P,F).cards.find(c=>c.ch==='10072').qty,118);
+ assert.ok(!M.lines(P,F).some(l=>l.line===M.GOODS));
+ const on=M.summary(P,{...F,goods:true});
+ assert.deepEqual(on.cards.map(c=>c.qty),[185,500,6],'함께 세기');assert.ok(on.top.some(t=>t.line===M.GOODS));
+ const h=Page.render(G,{tab:'summary',kind:'consumer',grp:'all',brand:'all',unit:'line',line:null}).html;
+ assert.match(h,/부자재·굿즈/);assert.match(h,/합계·순위에서 뺐어요/);assert.match(h,/ps-goods/);
+ assert.ok(Object.keys(M.exportSheets(P,F)).includes('부자재·굿즈'));
+});

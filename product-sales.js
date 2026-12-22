@@ -30,7 +30,7 @@ function renderFilters(st,P){
  const tabs=TABS.map(([k,l])=>`<button type="button" class="btn ps-tab" data-tab="${k}" style="${st.tab===k?'background:var(--accent,#2563eb);color:#fff;border-color:transparent':''}">${l}</button>`).join(' ');
  return `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px">${tabs}<span style="flex:1"></span>
   ${sel('ps-kind',M.KINDS.map(k=>[k,M.KIND_LABEL[k]]),st.kind,'수량')}${sel('ps-grp',grps,st.grp,'채널 묶음')}
-  ${sel('ps-brand',[['all','전체'],['엔트로피','엔트로피'],['모란디파크','모란디파크']],st.brand,'브랜드')}${sel('ps-unit',[['line','제품 라인'],['color','색상까지']],st.unit,'단위')}</div>`;
+  ${sel('ps-brand',[['all','전체'],['엔트로피','엔트로피'],['모란디파크','모란디파크']],st.brand,'브랜드')}${sel('ps-unit',[['line','제품 라인'],['color','색상까지']],st.unit,'단위')}${sel('ps-goods',[['off','빼고 보기'],['on','함께 세기']],st.goods?'on':'off','부자재·굿즈')}</div>`;
 }
 
 function renderSummary(P,f){
@@ -41,7 +41,9 @@ function renderSummary(P,f){
  const topCard=card(`${f.unit==='color'?'색상':'제품 라인'} TOP 20`,`${esc(M.KIND_LABEL[f.kind])} · 줄을 누르면 품목 상세`,`<div class="tw"><table class="monthly-table"><thead><tr><th>순위</th><th>품목</th><th>수량</th><th style="width:110px">비중</th><th></th>${P.compare?'<th>증감률</th><th>순위 변화</th>':''}<th>채널 수</th></tr></thead><tbody>${top}</tbody></table></div>`);
  const mon=s.monthly.length?card('채널 묶음별 월별 수량',`${esc(M.KIND_LABEL[f.kind])} · 원본 자료가 끝난 뒤 달은 '미적재'`,`<div class="tw"><table class="monthly-table"><thead><tr><th>묶음</th>${s.months.map(m=>`<th>${esc(m)}</th>`).join('')}<th>합계</th></tr></thead><tbody>${s.monthly.map(r=>`<tr><td>${esc(r.grp)}</td>${r.vals.map(num).join('')}<td class="num"><b>${n(r.total)}</b></td></tr>`).join('')}</tbody></table></div>`):'';
  const cat=s.cat.length?card('카테고리 비중',esc(M.KIND_LABEL[f.kind]),`<div class="tw"><table class="monthly-table"><tbody>${s.cat.map(c=>`<tr><td>${esc(c.cat)}</td><td class="num">${n(c.qty)}</td><td style="width:40%">${bar(c.share,KIND_COLOR[f.kind])}</td><td class="num">${M.pct(c.share,1)}</td></tr>`).join('')}</tbody></table></div>`):'';
- return cards+`<div style="display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:10px">${topCard}${cat}</div>`+mon;
+ const g=s.goods;
+ const goods=g.list.length?card('부자재·굿즈',`키링·케이스·바디캡·쇼핑백·시딩박스·협업 상품 · ${f.goods?'위 합계·순위에 함께 셌어요':'위 합계·순위에서 뺐어요'} · 수량 종류 모두`,`<div class="tw"><table class="monthly-table"><thead><tr><th>묶음</th><th>품목</th><th>소비자 판매</th><th>거래처 발주</th><th>무상 출고</th><th>합계</th></tr></thead><tbody>${g.list.map(o=>`<tr><td style="white-space:nowrap">${esc(o.grp)}</td><td>${esc(o.name)}</td><td class="num">${o.consumer?n(o.consumer):''}</td><td class="num">${o.order?n(o.order):''}</td><td class="num">${o.free?n(o.free):''}</td><td class="num"><b>${n(o.total)}</b></td></tr>`).join('')}<tr style="background:var(--bg2,#f8fafc)"><td colspan="2"><b>합계</b></td><td class="num"><b>${n(g.consumer)}</b></td><td class="num"><b>${n(g.order)}</b></td><td class="num"><b>${n(g.free)}</b></td><td class="num"><b>${n(g.total)}</b></td></tr></tbody></table></div><div style="padding:6px 13px;font-size:10px;color:var(--text3)">'협업·타사(추정)'은 우리 제품이 아닌 것으로 보이는 상품이에요(확인 전).</div>`):'';
+ return cards+`<div style="display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:10px">${topCard}${cat}</div>`+mon+goods;
 }
 
 function renderBest(P,f){
@@ -82,7 +84,7 @@ function renderData(P){
 
 function render(data,st){
  const P=M.prepare(data);
- const f={kind:st.kind,grp:st.grp,brand:st.brand,unit:st.unit};
+ const f={kind:st.kind,grp:st.grp,brand:st.brand,unit:st.unit,goods:!!st.goods};
  const note=`<p style="font-size:10px;color:var(--text3);margin:0 0 8px"><b>수량(개) 화면</b>이에요. 소비자 판매·거래처 발주·무상 출고는 따로 세고 섞지 않아요. 날짜는 주문일(매장 셀아웃은 판매일, 거래처는 발주일), 취소는 빼요. 세트는 1개로 세요. 재고 이동은 판매가 아니라 세지 않아요(채널·자료 상태 탭에만 보여요).</p>`;
  let body='';
  if(st.tab==='best')body=renderBest(P,f);
@@ -94,7 +96,7 @@ function render(data,st){
 
 function mountTab({client,doc=root.document,XLSX=root.XLSX,download=(wb,name)=>root.xlsxDownload?.(wb,name),now=()=>new Date()}={}){
  const $=id=>doc.getElementById(id);
- const state={active:false,preset:'last-month',custom:{},cmp:'prev',tab:'summary',kind:'consumer',grp:'all',brand:'all',unit:'line',line:null,data:null,loading:false,error:'',gen:0,busy:false,msg:''};
+ const state={active:false,preset:'last-month',custom:{},cmp:'prev',tab:'summary',kind:'consumer',grp:'all',brand:'all',unit:'line',goods:false,line:null,data:null,loading:false,error:'',gen:0,busy:false,msg:''};
  const curRange=()=>M.range(state.preset,now(),state.custom);
  function controls(){
   const r=curRange();
@@ -111,7 +113,7 @@ function mountTab({client,doc=root.document,XLSX=root.XLSX,download=(wb,name)=>r
  }
  function exportXlsx(){
   if(!state.data||!XLSX)return false;
-  const P=M.prepare(state.data);const sheets=M.exportSheets(P,{kind:state.kind,grp:state.grp,brand:state.brand,unit:state.unit},{line:state.line});
+  const P=M.prepare(state.data);const sheets=M.exportSheets(P,{kind:state.kind,grp:state.grp,brand:state.brand,unit:state.unit,goods:state.goods},{line:state.line});
   const wb=XLSX.utils.book_new();for(const [name,aoa] of Object.entries(sheets))XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(aoa),name);
   download(wb,`ENTP_상품판매수량_${P.range?.start}_${P.range?.end}.xlsx`);return true;
  }
@@ -134,6 +136,7 @@ function mountTab({client,doc=root.document,XLSX=root.XLSX,download=(wb,name)=>r
   for(const r of c.querySelectorAll?.('.ps-line')||[])r.onclick=()=>{state.line=r.getAttribute('data-line');state.tab='detail';paint();};
   const bind=(id,key)=>{const el=$(id);if(el)el.onchange=()=>{state[key]=el.value;if(key==='kind')state.grp='all';paint();};};
   bind('ps-kind','kind');bind('ps-grp','grp');bind('ps-brand','brand');bind('ps-unit','unit');bind('ps-line','line');
+  const ge=$('ps-goods');if(ge)ge.onchange=()=>{state.goods=ge.value==='on';paint();};
  }
  async function load(){
   const my=++state.gen;state.loading=true;state.error='';paint();

@@ -102,6 +102,15 @@ test('product_sales_line·color·guess: 라인과 색상을 나누고 구버전�
    assert.equal((await q(`select erp.product_sales_color_key('${a}') a`)).a,(await q(`select erp.product_sales_color_key('${b}') b`)).b,a);
   for(const [n,x] of [['세트',true],['2개',true],['1+1',true],['[ENTROPY] Charm tint DUO',true],['(15개입)',true],['탈색제 1EA',false],['리뉴얼',false],['Glow Serum ( 2 Type )',false]])
    assert.equal((await q(`select erp.product_sales_is_set('${n}') x`)).x,x,n);
+  // 부자재·굿즈 판정: [상품명, 제품표 분류, 제품표 연결, 결과]
+  for(const [raw,cat,mapped,x] of [['엔트로피 오간자 핏 키링','파운데이션',false,'우리 부자재·굿즈'],['엔트로피 슬라이드업 도우치크 실리콘케이스','치크',false,'우리 부자재·굿즈'],
+   ['엔트로피 튤글로스 GWP 바디캡 (No.2)[포장완료]','GWP',false,'우리 부자재·굿즈'],['Accessory S1','GWP',true,'우리 부자재·굿즈'],['엔트로피 치크 스티커+미니퍼프 [포장완료]','',false,'우리 부자재·굿즈'],
+   ['엔트로피 카카오톡선물하기 ver.2 상자','',false,'포장·상자'],['엔트로피 스무디에디션 쇼핑백','GWP',true,'포장·상자'],['엔트로피 튤글로스 시딩박스[포장완료]','글로스',false,'포장·상자'],
+   ['엔트로피 루비셀 치크퍼프','',false,'협업·타사(추정)'],['엔트로피 버블클렌저','',false,'협업·타사(추정)'],['엔트로피x클리시어 파우치+스크런치','',false,'협업·타사(추정)'],
+   ['엔트로피x클리시어 브로우 컬러 애쉬 브라운 기획세트','브로우',false,null],['2-in-1 Charm Lip & Cheek Gloss Tint Keychain','틴트',false,null],
+   ['참틴트 루비참 + 푸드레젬 + 퍼글러키링','틴트',false,null],['[미니퍼프 증정] 슬라이드 업 도우 치크 (10종 중 택1)','치크',false,null],
+   ['엔트로피 시딩박스 참 틴트 (5개입)','틴트',false,null],['쇼핑백이 든 이름이어도 제품표 연결 품목','틴트',true,null],['엔트로피 필오프네일 플럼','',false,null]])
+   assert.equal((await q(`select erp.product_sales_goods('${raw}','${cat}',${mapped}) x`)).x,x,raw);
  }finally{await d.close();}
 });
 
@@ -128,17 +137,18 @@ test('product_sales_refresh: 소비자 판매·거래처 발주·무상 출고·
   assert.equal(get('EXT_NAVER_SS','consumer'),2,'이지어드민에 같은 주문이 있는 보완 행은 뺀다');
   const naver=rows.find(r=>r.ch==='EXT_NAVER_SS');assert.deepEqual([naver.line,naver.color,naver.mapped],['참 틴트','2341C 오팔참',true],'색상 번호로 연결');
   assert.equal(get('EXT_MUSINSA_MFS','consumer'),3,'취소된 보완 행 제외');
-  assert.equal(rows.find(r=>r.ch==='EXT_MUSINSA_MFS').line,'(미연결) 해핑 헤어 집게핀');
-  const zz=rows.find(r=>r.line?.includes('버블클렌저'));assert.equal(zz.mapped,false);
+  const mfs=rows.find(r=>r.ch==='EXT_MUSINSA_MFS');assert.deepEqual([mfs.line,mfs.color],['부자재·굿즈','해핑 헤어 집게핀'],'굿즈는 부자재·굿즈 라인, 색상 칸 = 품목 이름');
+  const zz=rows.find(r=>r.color==='버블클렌저');assert.deepEqual([zz.line,zz.mapped],['부자재·굿즈',false]);
+  assert.deepEqual((await d.query(`select distinct cat from erp.product_sales_daily where line='부자재·굿즈' order by 1`)).rows.map(r=>r.cat),['우리 부자재·굿즈','협업·타사(추정)'],'분류 = 굿즈 묶음');
   assert.equal(get('ERP:OLIVEYOUNG','consumer'),24);
   const oy=rows.filter(r=>r.ch==='ERP:OLIVEYOUNG').map(r=>[r.line,r.color,r.mapped,r.q]);
   assert.deepEqual(oy,[['셀프 래쉬펌','',false,2],['원-유즈 브로우 블리치','',true,6],['참 틴트','492C 앰버참',true,11],['참 틴트','세트·묶음',false,4],['참 틴트','확인 필요 · 옵션 모름',false,1]],
    'ERP 옵션 색상은 제품표 색상으로(엠버·앰버, 앞 번호 무시)·연결됨, 세트는 세트·묶음, 못 읽으면 확인 필요, 색상 없는 라인은 품목이 하나(판 표시 무시)면 연결, 제품표에 없는 라인은 미연결');
   // 미국: 영문 색상 이름, 같은 상품코드의 다른 이름에서 색상 이어받기, 듀오는 세트·묶음, 못 읽으면 원래 이름
   const sh=rows.filter(r=>r.ch==='SHOPIFY').map(r=>[r.line,r.color,r.mapped,r.q]);
-  assert.deepEqual(sh,[['사은품','테스트 스티커',false,4],['참 틴트','2340C 루비참',false,3],['참 틴트','2341C 오팔참',true,6],['참 틴트','492C 앰버참',true,4],['참 틴트','세트·묶음',false,6]],
-   '상품코드 없는 줄은 옵션번호·상품명 연결표로 찾고, SET: 표시는 그 라인의 세트·묶음, GIFT: 표시는 사은품 라인');
-  assert.equal((await d.query(`select max(cat) c from erp.product_sales_daily where line='사은품'`)).rows[0].c,'GWP','사은품 분류는 GWP');
+  assert.deepEqual(sh,[['부자재·굿즈','테스트 스티커',false,4],['참 틴트','2340C 루비참',false,3],['참 틴트','2341C 오팔참',true,6],['참 틴트','492C 앰버참',true,4],['참 틴트','세트·묶음',false,6]],
+   '상품코드 없는 줄은 옵션번호·상품명 연결표로 찾고, SET: 표시는 그 라인의 세트·묶음, GIFT: 표시는 사은품(부자재·굿즈로 모임)');
+  assert.equal((await d.query(`select max(cat) c from erp.product_sales_daily where color='테스트 스티커'`)).rows[0].c,'우리 부자재·굿즈','사은품(GWP)은 우리 부자재·굿즈');
   // 이지어드민: '_V' 바코드, 블리치 원-유즈(이름 순서·띄어쓰기), 덤 표시는 떼고 라인·색상 추정
   const v=rows.filter(r=>r.ch==='10073').map(r=>[r.line,r.color,r.mapped,r.q]);
   assert.deepEqual(v,[['브로우 컬러','애쉬 브라운',false,3],['셀프 래쉬펌','세트·묶음',false,4],['원-유즈 브로우 블리치','',true,7]],'국내 코드도 연결표에 있으면 그 바코드로 연결');
@@ -175,7 +185,7 @@ test('get_product_sales: 회사 계정만, 기간·비교 기간·채널 목록�
   await asUser(d,'staff@entropymakeup.com');
   const r=(await d.query(`select public.get_product_sales('2026-11-01','2026-11-30','2026-10-01','2026-10-31') r`)).rows[0].r;
   const ch=Object.fromEntries(r.channels.map(c=>[c.ch+'|'+c.kind,c]));
-  assert.equal(ch['10072|consumer'].qty,13);assert.equal(ch['10072|consumer'].nomap,8);
+  assert.equal(ch['10072|consumer'].qty,13);assert.equal(ch['10072|consumer'].nomap,0,'굿즈는 미연결로 세지 않는다');assert.equal(ch['10072|consumer'].goods,8);
   assert.equal(ch['ERP:OLIVEYOUNG|consumer'].qty,0,'기간 밖이면 0이어도 목록에는 나온다');assert.equal(ch['ERP:OLIVEYOUNG|consumer'].last,'2026-10-21');
   assert.equal(ch['ERP_COUPANG_RG|consumer'].last,'2026-08-01');
   assert.ok(r.items.every(x=>x[0]!=='excluded'&&x[2]!==null));
@@ -183,7 +193,9 @@ test('get_product_sales: 회사 계정만, 기간·비교 기간·채널 목록�
   assert.deepEqual(r.cmp.filter(x=>x[1]==='10072').map(x=>[x[2],x[4]]),[['브로우 컬러',4]]);
   assert.ok(r.weekly.some(x=>x[1]==='10096'&&x[3]==='2026-11-02'&&x[4]==7));
   assert.ok(r.monthly.some(x=>x[1]==='CONSIGN:국내상사'&&x[2]==='2026-11'&&x[3]==15));
-  assert.ok(r.unmapped.some(x=>x.raw==='엔트로피 버블클렌저'&&x.qty==8));
+  assert.ok(!r.unmapped.some(x=>x.raw==='엔트로피 버블클렌저'),'굿즈는 미연결 목록에서 뺀다');
+  assert.ok(r.monthly.some(x=>x[1]==='10072'&&x[2]==='2026-11'&&x[3]==13&&x[4]==8),'월별 다섯째 칸 = 그중 굿즈');
+  assert.ok(r.items.some(x=>x[1]==='10072'&&x[2]==='부자재·굿즈'&&x[3]==='버블클렌저'&&x[4]==='협업·타사(추정)'&&x[6]==8));
   assert.deepEqual(r.stock.find(x=>x[0]==='참 틴트'),['참 틴트','2340C 루비참',500]);
   assert.ok(!r.unmapped.some(x=>x.ch==='FASSTO:DAISO'),'이름으로 연결된 파스토 출고는 미연결 목록에 없다');
   assert.ok(r.meta.refreshed_at);assert.ok(r.stock_at);
