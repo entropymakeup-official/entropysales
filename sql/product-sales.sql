@@ -197,7 +197,7 @@ begin
   -- 이지어드민 상품행(취소 제외). 바코드 뒤 버전 표시('-v5', '_V')는 뗀다.
   select l.ordered_on d,l.seller_code,regexp_replace(coalesce(l.barcode,''),'(-v[0-9]+|_v)$','','i') code,coalesce(l.product_name,'') raw,l.is_gift gift,l.product_qty::numeric q
   from erp.kr_b2c_order_lines l where l.ordered_on between p_from and p_to and l.cs_text not like '%취소%'
- ), f as (
+ ), f0 as (
   select e.d,'ez' src,
    case when e.gift and x.kind in ('consumer','order') then e.seller_code||':gift' else e.seller_code end ch,
    case when e.gift and x.kind in ('consumer','order') then x.seller_name||' 증정' else x.seller_name end ch_name,
@@ -290,6 +290,15 @@ begin
    coalesce((select max(st.product_name) from public.logistics_fassto_stock st where st.product_code=it.product_code and coalesce(st.product_name,'')<>''),it.product_code),it.quantity
   from erp.kr_b2c_fassto_outbounds o join erp.kr_b2c_fassto_outbound_items it on it.account_code=o.account_code and it.slip_no=o.slip_no
   where o.shop_name like '다이소%' and o.work_status='DONE' and o.out_date between p_from and p_to
+ ), f as (
+  -- 국내 판매처 세트(카페24 옵션 코드, 스마트스토어 '<상품번호> / <옵션>')는 연결표 바코드를 'PARTS:<바코드>+<바코드>…'로 적으면
+  -- 구성품마다 1개씩 나눠 센다(세트 1개 = 구성품 각 1개). 나눈 줄의 코드는 '<세트 코드> >> <구성품 바코드>'.
+  select f0.d,f0.src,f0.ch,f0.ch_name,f0.grp,f0.kind,f0.note,
+   case when pt.b is null then f0.code else f0.code||' >> '||btrim(pt.b) end code,f0.raw,f0.q
+  from f0
+  left join lateral (select m.barcode from erp.product_sales_code_map m
+   where f0.src in ('naver','ext') and m.code=btrim(f0.code) and m.barcode like 'PARTS:%' limit 1) sp on true
+  left join lateral unnest(string_to_array(substring(sp.barcode from 7),'+')) pt(b) on true
  ), p as (
   select b.code,b.name,b.cat,erp.product_sales_line(b.name) line,erp.product_sales_color(b.name) color,b.eng
   from (select btrim(barcode) code,max(name) name,max(coalesce(cat,'')) cat,max(coalesce(name_eng,'')) eng from public.products where coalesce(btrim(barcode),'')<>'' group by btrim(barcode)) b
@@ -340,9 +349,11 @@ begin
    select m.code,m.barcode from erp.product_sales_code_map m
    where kt.src in ('ez','naver','ext')
     and m.code in (btrim(kt.code),case when kt.src='ext' and btrim(kt.code) ~ '^P[0-9A-Z]{11}$' then left(btrim(kt.code),8) end,
-     case when kt.src='naver' and strpos(kt.code,' / ')>0 then split_part(kt.code,' / ',1) end)
+     case when kt.src='naver' and strpos(kt.code,' / ')>0 and strpos(kt.code,' >> ')=0 then split_part(kt.code,' / ',1) end)
+    and strpos(kt.code,' >> ')=0
    order by length(m.code) desc limit 1) dmap on true
-  left join p pm on (kt.src in ('ez','inv','us','fassto') or dmap.code is not null) and pm.code=regexp_replace(coalesce(dmap.barcode,kt.code),'^SET:','')
+  left join p pm on (kt.src in ('ez','inv','us','fassto') or dmap.code is not null or strpos(kt.code,' >> ')>0)
+   and pm.code=case when dmap.code is null and strpos(kt.code,' >> ')>0 then split_part(kt.code,' >> ',2) else regexp_replace(coalesce(dmap.barcode,kt.code),'^SET:','') end
   -- 2) 바코드가 안 맞으면 상품명이 제품표 이름과 글자로 같은 품목(다이소 전용명·파스토 자체 바코드·ERP 셀아웃 '라인 / 옵션').
   --    제품표 이름에 색상이 없으면(예: '(탈색)' 괄호 표기) 색상은 원본 글자 또는 아래 4)의 색상 찾기로 정한다.
   left join pn nm on pm.line is null and nm.k=erp.product_sales_namekey(kt.raw)

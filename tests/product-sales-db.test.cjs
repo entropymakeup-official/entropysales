@@ -186,11 +186,11 @@ test('product_sales_refresh: 카페24 보완 행은 옵션 코드로, 없으면 
   // 가짜 값: 카페24 상품번호 P0000AAA(옵션 2개), P0000BBB(연결표 없음)
   await d.exec(`insert into erp.kr_b2c_ext_lines values('EXT_CAFE_ENTROPY','K1-01','K1','2026-11-13','P0000AAA','',2,false),('EXT_CAFE_ENTROPY','K2-01','K2','2026-11-13','P0000AAA','',3,false),
     ('EXT_CAFE_ENTROPY','K3-01','K3','2026-11-13','P0000BBB','',4,false),('EXT_CAFE_ENTROPY','K4-01','K4','2026-11-13','P0000AAA','',5,false),
-    ('EXT_CAFE_ENTROPY','K5-01','K5','2026-11-13','P0000CCC','',6,false),('EXT_CAFE_ENTROPY','K6-01','K6','2026-11-13','P0000DDD','',7,false);
+    ('EXT_CAFE_ENTROPY','K5-01','K5','2026-11-13','P0000CCC','',6,false),('EXT_CAFE_ENTROPY','K6-01','K6','2026-11-13','P0000DDD','',7,false),('EXT_CAFE_ENTROPY','K7-01','K7','2026-11-13','P0000EEE','',8,false);
    insert into erp.kr_b2c_cafe24_order_items values('K1-01','P0000AAA','P0000AAA00BA'),('K2-01','P0000AAA','P0000AAA00BB'),('K3-01','P0000BBB','P0000BBB000A'),('K4-01','P0000ZZZ','P0000ZZZ000A'),
-    ('K5-01','P0000CCC','P0000CCC000A'),('K6-01','P0000DDD','P0000DDD000G');
+    ('K5-01','P0000CCC','P0000CCC000A'),('K6-01','P0000DDD','P0000DDD000G'),('K7-01','P0000EEE','P0000EEE000A');
    insert into erp.product_sales_code_map(code,barcode,source) values('P0000AAA00BA','8800000000001','test'),('P0000AAA','8800000000002','test'),
-    ('P0000CCC','GIFT:테스트 키링','test'),('P0000DDD000G','SKIP','test');
+    ('P0000CCC','GIFT:테스트 키링','test'),('P0000DDD000G','SKIP','test'),('P0000EEE000A','PARTS:8800000000001+8800000000002','test');
    select erp.product_sales_refresh(date '2026-11-01',date '2026-11-30');`);
   const rows=(await d.query(`select code,line,color,mapped,sum(qty)::int q from erp.product_sales_daily where ch='EXT_CAFE_ENTROPY' group by 1,2,3,4 order by 1`)).rows;
   assert.deepEqual(rows.map(r=>[r.code,r.line,r.color,r.mapped,r.q]),[
@@ -198,7 +198,9 @@ test('product_sales_refresh: 카페24 보완 행은 옵션 코드로, 없으면 
    ['P0000AAA00BA','참 틴트','2340C 루비참',true,2],
    ['P0000AAA00BB','참 틴트','2341C 오팔참',true,3],
    ['P0000BBB000A','(미연결) 상품명 없음','',false,4],
-   ['P0000CCC000A','부자재·굿즈','테스트 키링',false,6]],'옵션 코드 먼저, 없으면 앞 8자리 상품번호, 품목 원자료가 다른 상품이면 상품번호 그대로, GIFT:는 사은품(굿즈), SKIP은 세지 않음');
+   ['P0000CCC000A','부자재·굿즈','테스트 키링',false,6],
+   ['P0000EEE000A >> 8800000000001','참 틴트','2340C 루비참',true,8],
+   ['P0000EEE000A >> 8800000000002','참 틴트','2341C 오팔참',true,8]],'옵션 코드 먼저, 없으면 앞 8자리 상품번호, 품목 원자료가 다른 상품이면 상품번호 그대로, GIFT:는 사은품(굿즈), SKIP은 세지 않음, PARTS:는 구성품마다 1개씩');
   assert.equal((await d.query(`select max(cat) c from erp.product_sales_daily where code='P0000CCC000A'`)).rows[0].c,'우리 부자재·굿즈');
  }finally{await d.close();}
 });
@@ -208,14 +210,16 @@ test('product_sales_refresh: 스마트스토어 보완 행은 옵션이 있으�
  try{
   // 가짜 값: 상품번호 777(여러 색), 옵션 없는 주문 하나
   await d.exec(`insert into erp.kr_b2c_naver_lines values('PN1','NN1','EXT_NAVER_SS','2026-11-12','777','틴트 여러 색',3),('PN2','NN2','EXT_NAVER_SS','2026-11-12','777','틴트 여러 색',4),
-    ('PN3','NN3','EXT_NAVER_SS','2026-11-12','777','틴트 여러 색',5),('PN4','NN4','EXT_NAVER_SS','2026-11-12','777','틴트 여러 색',6);
-   insert into erp.kr_b2c_naver_options(product_order_id,product_option) values('PN1','선택: 루비'),('PN2','선택: 오팔'),('PN3','CHEEK: A / LIP: B');
-   insert into erp.product_sales_code_map(code,barcode,source) values('777 / 선택: 루비','8800000000001','test'),('777','8800000000002','test');
+    ('PN3','NN3','EXT_NAVER_SS','2026-11-12','777','틴트 여러 색',5),('PN4','NN4','EXT_NAVER_SS','2026-11-12','777','틴트 여러 색',6),('PN5','NN5','EXT_NAVER_SS','2026-11-12','777','틴트 여러 색',2);
+   insert into erp.kr_b2c_naver_options(product_order_id,product_option) values('PN1','선택: 루비'),('PN2','선택: 오팔'),('PN3','CHEEK: A / LIP: B'),('PN5','듀오: 루비 + 오팔');
+   insert into erp.product_sales_code_map(code,barcode,source) values('777 / 선택: 루비','8800000000001','test'),('777','8800000000002','test'),('777 / 듀오: 루비 + 오팔','PARTS:8800000000001+8800000000002','test');
    select erp.product_sales_refresh(date '2026-11-12',date '2026-11-12');`);
   const rows=(await d.query(`select code,line,color,mapped,sum(qty)::int q from erp.product_sales_daily where ch='EXT_NAVER_SS' and code like '777%' group by 1,2,3,4 order by 1`)).rows;
   assert.deepEqual(rows.map(r=>[r.code,r.color,r.mapped,r.q]),[
    ['777','2341C 오팔참',true,6],
    ['777 / CHEEK: A / LIP: B','2341C 오팔참',true,5],
+   ['777 / 듀오: 루비 + 오팔 >> 8800000000001','2340C 루비참',true,2],
+   ['777 / 듀오: 루비 + 오팔 >> 8800000000002','2341C 오팔참',true,2],
    ['777 / 선택: 루비','2340C 루비참',true,3],
    ['777 / 선택: 오팔','2341C 오팔참',true,4]],'옵션 코드 먼저, 없으면 상품번호(옵션 안에 / 가 있어도 상품번호는 첫 칸)');
  }finally{await d.close();}
