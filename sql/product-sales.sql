@@ -52,6 +52,17 @@ create table if not exists erp.product_sales_code_map (
 alter table erp.product_sales_code_map enable row level security;
 revoke all on erp.product_sales_code_map from public, anon, authenticated;
 
+-- 스마트스토어 보완 행(erp.kr_b2c_naver_lines)의 옵션. 네이버 정산 자료에는 옵션이 없어, 커머스API 상품주문 조회(productOption)로 받아 넣는다.
+-- 한 상품번호에 여러 색상이 있는 상품을 옵션으로 연결하려고 쓴다(연결표 코드 '<상품번호> / <옵션>').
+create table if not exists erp.kr_b2c_naver_options (
+ product_order_id text primary key,
+ product_option text not null default '',
+ source text not null default '',
+ fetched_at timestamptz not null default now()
+);
+alter table erp.kr_b2c_naver_options enable row level security;
+revoke all on erp.kr_b2c_naver_options from public, anon, authenticated;
+
 -- 제품표 이름 → 제품 라인. 앞의 '엔트로피', 색상(' #' 뒤), [포장완료] 같은 표시, 끝 괄호(구버전·리뉴얼 등), 브로우 컬러 색 이름을 뗀다.
 create or replace function erp.product_sales_line(p text) returns text
 language sql immutable set search_path='' as $$
@@ -197,8 +208,11 @@ begin
   from ez e join sel x on x.seller_code=e.seller_code
   union all
   -- 스마트스토어 네이버 정산 보완(이지어드민에 같은 주문이 없을 때만, 관리 실적과 같은 규칙)
-  select n.ordered_on,'naver',n.seller_code,x.seller_name,x.grp,x.kind,'보완 행(네이버 정산)',coalesce(n.product_id,''),coalesce(n.product_name,''),n.quantity
+  -- 옵션을 받아 둔 주문은 코드를 '<상품번호> / <옵션>'으로 쓴다(연결표는 그 코드로 먼저, 없으면 상품번호로 찾는다).
+  select n.ordered_on,'naver',n.seller_code,x.seller_name,x.grp,x.kind,'보완 행(네이버 정산)',
+   coalesce(n.product_id,'')||coalesce(' / '||nullif(btrim(nop.product_option),''),''),coalesce(n.product_name,''),n.quantity
   from erp.kr_b2c_naver_lines n join sel x on x.seller_code=n.seller_code
+  left join erp.kr_b2c_naver_options nop on nop.product_order_id=n.product_order_id
   where n.ordered_on between p_from and p_to
    and not exists(select 1 from erp.kr_b2c_order_lines o where o.order_number=n.order_id)
    and not exists(select 1 from erp.kr_b2c_order_lines o where o.order_detail_number=n.product_order_id)
@@ -321,10 +335,12 @@ begin
   -- 1) 바코드가 제품표와 같으면 그 품목. 'SET:<바코드>'(연결표의 세트 표시)는 그 바코드의 라인에 '세트·묶음'으로 넣는다(품목 연결은 아님).
   --    국내 판매처 코드(이지어드민·네이버·판매처 자료)는 연결표(erp.product_sales_code_map)에 있으면 그 바코드로 찾는다(국문판·협업 포장 등 제품표에 없는 코드).
   --    카페24 옵션 코드(P…12자)는 옵션 코드로 먼저, 없으면 앞 8자리 상품번호로 찾는다.
+  --    스마트스토어 '<상품번호> / <옵션>' 코드는 그 코드로 먼저, 없으면 상품번호로 찾는다.
   left join lateral (
    select m.code,m.barcode from erp.product_sales_code_map m
    where kt.src in ('ez','naver','ext')
-    and m.code in (btrim(kt.code),case when kt.src='ext' and btrim(kt.code) ~ '^P[0-9A-Z]{11}$' then left(btrim(kt.code),8) end)
+    and m.code in (btrim(kt.code),case when kt.src='ext' and btrim(kt.code) ~ '^P[0-9A-Z]{11}$' then left(btrim(kt.code),8) end,
+     case when kt.src='naver' and strpos(kt.code,' / ')>0 then split_part(kt.code,' / ',1) end)
    order by length(m.code) desc limit 1) dmap on true
   left join p pm on (kt.src in ('ez','inv','us','fassto') or dmap.code is not null) and pm.code=regexp_replace(coalesce(dmap.barcode,kt.code),'^SET:','')
   -- 2) 바코드가 안 맞으면 상품명이 제품표 이름과 글자로 같은 품목(다이소 전용명·파스토 자체 바코드·ERP 셀아웃 '라인 / 옵션').
